@@ -4,7 +4,7 @@
 #
 msgid ""
 msgstr ""
-"Project-Id-Version: ClamUI 0.5.1\n"
+"Project-Id-Version: ClamUI 0.6.1\n"
 "Report-Msgid-Bugs-To: https://github.com/linx-systems/clamui/issues\n"
 "POT-Creation-Date: 2026-11-27 10:13+0100\n"
 "PO-Revision-Date: 2026-10-20 10:21+0200\n"
@@ -827,6 +827,19 @@ msgstr "  clamui                   Grafische Oberfläche starten"
 #: crates/clamui-core/src/cli.rs:157
 msgid "  clamui <command> [args]   Run a CLI command\n"
 msgstr "  clamui <command> [args]   CLI-Befehl ausführen\n"
+
+#. Translators: Keep `clamui`, `--open`, `--`, and `<path>...` unchanged.
+#: crates/clamui-core/src/cli.rs:169
+msgid ""
+"  clamui --open <path>...  Open paths in the graphical interface\n"
+"  clamui -- <path>...      Same as --open\n"
+msgstr ""
+"  clamui --open <path>...  Pfade in der grafischen Oberfläche öffnen\n"
+"  clamui -- <path>...      Wie --open\n"
+
+#: crates/clamui-core/src/cli.rs:176
+msgid "An existing file or directory in the current directory takes precedence over a subcommand of the same name only when no other arguments follow."
+msgstr "Eine vorhandene Datei oder ein vorhandener Ordner im aktuellen Verzeichnis hat nur dann Vorrang vor einem gleichnamigen Unterbefehl, wenn keine weiteren Argumente folgen."
 
 #: crates/clamui-core/src/cli.rs:163
 msgid "Commands:"
