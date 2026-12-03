@@ -17,6 +17,9 @@ const SETTINGS_LOCK_FILE: &str = ".settings.lock";
 const RETIRED_TRAY_KEY: &str = "minimize_to_tray";
 const SECRET_SETTING_KEYS: &[&str] = &["virustotal_api_key", "portmaster_api_token"];
 const DEFAULT_UPDATE_INACTIVITY_TIMEOUT_MINUTES: u64 = 10;
+const NETWORK_VIEW_KEY: &str = "network_view";
+const DEFAULT_NETWORK_VIEW: &str = "table";
+const SYSTEM_TITLEBAR_KEY: &str = "system_titlebar";
 const UPDATE_INACTIVITY_TIMEOUT_KEY: &str = "update_inactivity_timeout_minutes";
 
 pub(crate) fn update_inactivity_timeout_minutes(settings: &Value) -> u64 {
@@ -89,6 +92,8 @@ pub fn default_settings() -> Value {
         "notifications_enabled": true,
         "start_minimized": false,
         "close_behavior": null,
+        "system_titlebar": null,
+        "network_view": DEFAULT_NETWORK_VIEW,
         "quarantine_directory": "",
         "scheduled_scans_enabled": false,
         "schedule_frequency": "weekly",
@@ -235,9 +240,11 @@ fn read_unlocked(paths: &Paths) -> AppResult<(Value, bool)> {
         .extend(loaded.as_object().expect("validated object").clone());
     let before = merged.get("exclusion_patterns").cloned();
     let timeout_before = merged.get(UPDATE_INACTIVITY_TIMEOUT_KEY).cloned();
+    let network_view_before = merged.get(NETWORK_VIEW_KEY).cloned();
     normalize_settings(&mut merged);
     let normalized = before.as_ref() != merged.get("exclusion_patterns")
-        || timeout_before.as_ref() != merged.get(UPDATE_INACTIVITY_TIMEOUT_KEY);
+        || timeout_before.as_ref() != merged.get(UPDATE_INACTIVITY_TIMEOUT_KEY)
+        || network_view_before.as_ref() != merged.get(NETWORK_VIEW_KEY);
     Ok((merged, normalized))
 }
 
@@ -247,6 +254,23 @@ fn normalize_settings(settings: &mut Value) {
         return;
     };
     object.remove(RETIRED_TRAY_KEY);
+    if !matches!(
+        object.get(NETWORK_VIEW_KEY).and_then(Value::as_str),
+        Some(DEFAULT_NETWORK_VIEW | "grouped")
+    ) {
+        object.insert(
+            NETWORK_VIEW_KEY.to_owned(),
+            Value::from(DEFAULT_NETWORK_VIEW),
+        );
+    }
+    // `system_titlebar` is a tri-state: `null` follows the desktop default,
+    // a boolean is the user's explicit choice. Anything else is reset.
+    if object
+        .get(SYSTEM_TITLEBAR_KEY)
+        .is_some_and(|value| !value.is_null() && !value.is_boolean())
+    {
+        object.insert(SYSTEM_TITLEBAR_KEY.to_owned(), Value::Null);
+    }
     let exclusions = normalize_exclusion_patterns(object.get("exclusion_patterns"));
     object.insert("exclusion_patterns".to_owned(), exclusions);
     object.insert(
@@ -355,6 +379,65 @@ mod tests {
             assert_eq!(settings["update_inactivity_timeout_minutes"], minutes);
             assert_eq!(settings["future_setting"], json!({"retained": true}));
         }
+    }
+
+    #[test]
+    fn system_titlebar_keeps_explicit_choice_and_resets_invalid_values() {
+        let temp = TempDir::new().expect("temporary directory");
+        let context = Context::with_paths(paths(&temp)).expect("context");
+        for choice in [json!(true), json!(false), Value::Null] {
+            context
+                .update_settings(json!({ (SYSTEM_TITLEBAR_KEY): choice.clone() }))
+                .expect("settings saved");
+            assert_eq!(
+                context.settings().expect("read")[SYSTEM_TITLEBAR_KEY],
+                choice
+            );
+        }
+        context
+            .update_settings(json!({ (SYSTEM_TITLEBAR_KEY): "yes" }))
+            .expect("settings saved");
+        assert_eq!(
+            context.settings().expect("read")[SYSTEM_TITLEBAR_KEY],
+            Value::Null
+        );
+    }
+
+    #[test]
+    fn network_view_defaults_and_round_trips_valid_choices() {
+        let temp = TempDir::new().expect("temporary directory");
+        let paths = paths(&temp);
+        fs::create_dir_all(&paths.config_dir).expect("config directory");
+        let settings_path = paths.config_dir.join(SETTINGS_FILE);
+        fs::write(&settings_path, br#"{"future_setting":true}"#).expect("write legacy settings");
+        assert_eq!(read(&paths).unwrap()[NETWORK_VIEW_KEY], "table");
+
+        for view in [
+            json!("grouped"),
+            json!("table"),
+            json!("unknown"),
+            json!(42),
+            Value::Null,
+        ] {
+            let expected = if view == "grouped" {
+                "grouped"
+            } else {
+                "table"
+            };
+            assert_eq!(
+                update(&paths, json!({(NETWORK_VIEW_KEY): view})).unwrap()[NETWORK_VIEW_KEY],
+                expected
+            );
+            let settings = read(&paths).unwrap();
+            assert_eq!(settings[NETWORK_VIEW_KEY], expected);
+            assert_eq!(settings["future_setting"], true);
+        }
+
+        fs::write(&settings_path, br#"{"network_view":"invalid"}"#)
+            .expect("write invalid settings");
+        assert_eq!(read(&paths).unwrap()[NETWORK_VIEW_KEY], "table");
+        let persisted: Value = serde_json::from_slice(&fs::read(settings_path).unwrap()).unwrap();
+        assert_eq!(persisted[NETWORK_VIEW_KEY], "table");
     }
 
     #[test]

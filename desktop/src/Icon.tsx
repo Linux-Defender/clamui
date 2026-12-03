@@ -9,7 +9,7 @@ const paths = {
   system: "M5 4.5h14A1.5 1.5 0 0 1 20.5 6v9a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 15V6A1.5 1.5 0 0 1 5 4.5z M9 20h6 M12 16.5V20",
   database: "M20 5c0 2-3.6 3-8 3S4 7 4 5s3.6-3 8-3 8 1 8 3z M4 5v14c0 2 3.6 3 8 3s8-1 8-3V5 M4 12c0 2 3.6 3 8 3s8-1 8-3",
   logs: "M5 3h14v18H5z M8 7h8 M8 11h8 M8 15h5",
-  components: "M9 3h6l1 4 4 1v8l-4 1-1 4H9l-1-4-4-1V8l4-1z M9 12a3 3 0 1 0 6 0 3 3 0 0 0-6 0",
+  components: "M12 2.5 20.5 7v10L12 21.5 3.5 17V7z M3.5 7 12 11.5 20.5 7 M12 11.5v10",
   shield: "M12 2 3 6v6c0 5 9 10 9 10s9-5 9-10V6z M8 12l3 3 5-6",
   statistics: "M4 3v18h17 M8 17v-6 M13 17V7 M18 17V4",
   audit: "M12 2 3 6v6c0 5 9 10 9 10s9-5 9-10V6z M12 7v6 M12 16v1",
@@ -36,6 +36,10 @@ const paths = {
   save: "M5 3h12l4 4v14H3V3z M7 3v6h10V3 M7 21v-8h10v8",
   expand: "M9 3H3v6 M15 3h6v6 M21 15v6h-6 M3 15v6h6",
   close: "m5 5 14 14 M19 5 5 19",
+  "window-minimize": "M6 12h12",
+  "window-maximize": "M6.5 6.5h11v11h-11z",
+  "window-restore": "M6 9h9v9H6z M9 9V6h9v9h-3",
+  "window-close": "m7 7 10 10 M17 7 7 17",
 } as const;
 
 export type IconName = keyof typeof paths;
