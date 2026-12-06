@@ -4,17 +4,18 @@
 #
 msgid ""
 msgstr ""
-"Project-Id-Version: ClamUI 0.6.1\n"
+"Project-Id-Version: ClamUI 0.6.2\n"
 "Report-Msgid-Bugs-To: https://github.com/linx-systems/clamui/issues\n"
-"POT-Creation-Date: 2026-12-02 17:56+0100\n"
-"PO-Revision-Date: 2026-10-20 10:21+0200\n"
-"Last-Translator: ClamUI Contributors\n"
-"Language-Team: German\n"
+"POT-Creation-Date: 2026-12-06 14:37+0100\n"
+"PO-Revision-Date: 2026-12-06 17:16+0000\n"
+"Last-Translator: Anonymous <anonymous@users.noreply.hosted.weblate.org>\n"
+"Language-Team: German <https://hosted.weblate.org/projects/clamui/app/de/>\n"
 "Language: de\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+"Plural-Forms: nplurals=2; plural=n != 1;\n"
+"X-Generator: Weblate 2026.12.2.dev0\n"
 
 #: crates/clamui-core/src/audit.rs:355
 msgid "ClamAV is not installed"
@@ -222,8 +223,7 @@ msgstr "os-update ist installiert, aber der Timer ist nicht aktiv"
 
 #: crates/clamui-core/src/audit.rs:1070
 msgid "Could not determine automatic update status"
-msgstr ""
-"Status der automatischen Aktualisierungen konnte nicht ermittelt werden"
+msgstr "Status der automatischen Aktualisierungen konnte nicht ermittelt werden"
 
 #: crates/clamui-core/src/audit.rs:1072
 msgid "Configure automatic security updates"
@@ -707,8 +707,7 @@ msgstr ""
 
 #: crates/clamui-core/src/audit/firewall.rs:852
 msgid "Plasma Firewall was not confirmed; it is only a management module."
-msgstr ""
-"Plasma Firewall wurde nicht bestätigt; es ist nur ein Verwaltungsmodul."
+msgstr "Plasma Firewall wurde nicht bestätigt; es ist nur ein Verwaltungsmodul."
 
 #. Translators: Keep the product name OpenSnitch unchanged.
 #: crates/clamui-core/src/audit/opensnitch.rs:188
@@ -748,8 +747,7 @@ msgstr ""
 #. Translators: Keep the product name OpenSnitch unchanged.
 #: crates/clamui-core/src/audit/opensnitch.rs:206
 msgid "OpenSnitch system service status could not be determined."
-msgstr ""
-"Der Status des OpenSnitch-Systemdienstes konnte nicht ermittelt werden."
+msgstr "Der Status des OpenSnitch-Systemdienstes konnte nicht ermittelt werden."
 
 #. Translators: Keep the product name OpenSnitch unchanged.
 #: crates/clamui-core/src/audit/opensnitch.rs:216
@@ -1049,7 +1047,7 @@ msgstr ""
 "\n"
 "Quarantäne fehlgeschlagen:"
 
-#: crates/clamui-core/src/cli.rs:793 crates/clamui-core/src/logs.rs:1462
+#: crates/clamui-core/src/cli.rs:793 crates/clamui-core/src/logs.rs:1490
 msgid "Threats Detected"
 msgstr "Bedrohungen erkannt"
 
@@ -1089,7 +1087,7 @@ msgstr "Verwendung: clamui quarantine delete ID"
 msgid "No quarantined files."
 msgstr "Keine Dateien in Quarantäne."
 
-#: crates/clamui-core/src/cli.rs:880 crates/clamui-core/src/logs.rs:1146
+#: crates/clamui-core/src/cli.rs:880 crates/clamui-core/src/logs.rs:1174
 msgid "ID"
 msgstr "ID"
 
@@ -1339,15 +1337,15 @@ msgstr "Verlauf konnte nicht geladen werden: {error}"
 msgid "No scan history found."
 msgstr "Kein Scan-Verlauf gefunden."
 
-#: crates/clamui-core/src/cli.rs:1678 crates/clamui-core/src/logs.rs:1156
+#: crates/clamui-core/src/cli.rs:1678 crates/clamui-core/src/logs.rs:1184
 msgid "Type"
 msgstr "Typ"
 
-#: crates/clamui-core/src/cli.rs:1679 crates/clamui-core/src/logs.rs:1161
+#: crates/clamui-core/src/cli.rs:1679 crates/clamui-core/src/logs.rs:1189
 msgid "Status"
 msgstr "Status"
 
-#: crates/clamui-core/src/cli.rs:1680 crates/clamui-core/src/logs.rs:1180
+#: crates/clamui-core/src/cli.rs:1680 crates/clamui-core/src/logs.rs:1208
 msgid "Summary"
 msgstr "Zusammenfassung"
 
@@ -1541,66 +1539,66 @@ msgstr ""
 "Die Autorisierung wurde abgebrochen oder der Systembefehl konnte nicht "
 "gestartet werden."
 
-#: crates/clamui-core/src/logs.rs:1139
+#: crates/clamui-core/src/logs.rs:1167
 msgid "SCAN LOG"
 msgstr "SCAN-LOG"
 
-#: crates/clamui-core/src/logs.rs:1141
+#: crates/clamui-core/src/logs.rs:1169
 msgid "UPDATE LOG"
 msgstr "AKTUALISIERUNGS-LOG"
 
-#: crates/clamui-core/src/logs.rs:1151
+#: crates/clamui-core/src/logs.rs:1179
 msgid "Timestamp"
 msgstr "Zeitstempel"
 
-#: crates/clamui-core/src/logs.rs:1166
+#: crates/clamui-core/src/logs.rs:1194
 msgid "Duration"
 msgstr "Dauer"
 
-#: crates/clamui-core/src/logs.rs:1174
+#: crates/clamui-core/src/logs.rs:1202
 msgid "Full Output"
 msgstr "Vollständige Ausgabe"
 
-#: crates/clamui-core/src/logs.rs:1205
+#: crates/clamui-core/src/logs.rs:1233
 msgid "{count} second"
 msgid_plural "{count} seconds"
 msgstr[0] "{count} Sekunde"
 msgstr[1] "{count} Sekunden"
 
-#: crates/clamui-core/src/logs.rs:1449
+#: crates/clamui-core/src/logs.rs:1477
 #: desktop/src-tauri/src/notifications.rs:107
 msgid "Scan Complete"
 msgstr "Scan abgeschlossen"
 
-#: crates/clamui-core/src/logs.rs:1452
+#: crates/clamui-core/src/logs.rs:1480
 msgid "Found {count} threat{suffix}"
 msgid_plural "Found {count} threats{suffix}"
 msgstr[0] "  {count} Bedrohung gefunden{suffix}"
 msgstr[1] "  {count} Bedrohungen gefunden{suffix}"
 
-#: crates/clamui-core/src/logs.rs:1467
+#: crates/clamui-core/src/logs.rs:1495
 #: desktop/src-tauri/src/notifications.rs:109
 msgid "Scan Cancelled"
 msgstr "Scan abgebrochen"
 
-#: crates/clamui-core/src/logs.rs:1470
+#: crates/clamui-core/src/logs.rs:1498
 #: desktop/src-tauri/src/notifications.rs:111
 msgid "Scan Error"
 msgstr "Scan-Fehler"
 
-#: crates/clamui-core/src/logs.rs:1481
+#: crates/clamui-core/src/logs.rs:1509
 msgid "Scanned: {count} file"
 msgid_plural "Scanned: {count} files"
 msgstr[0] "Gescannt: {count} Datei"
 msgstr[1] "Gescannt: {count} Dateien"
 
-#: crates/clamui-core/src/logs.rs:1488
+#: crates/clamui-core/src/logs.rs:1516
 msgid "{count} directory"
 msgid_plural "{count} directories"
 msgstr[0] "{count} Verzeichnis"
 msgstr[1] "{count} Verzeichnisse"
 
-#: crates/clamui-core/src/logs.rs:1499
+#: crates/clamui-core/src/logs.rs:1527
 msgid "Threat found: {count}"
 msgid_plural "Threats found: {count}"
 msgstr[0] "Bedrohung gefunden: {count}"
@@ -2287,8 +2285,7 @@ msgstr "Datenbankaktualisierung beim freshclam-Dienst angefordert"
 #: crates/clamui-core/src/updater.rs:1907
 msgid "Database update completed — {count} database updated"
 msgid_plural "Database update completed — {count} databases updated"
-msgstr[0] ""
-"Datenbankaktualisierung abgeschlossen – {count} Datenbank aktualisiert"
+msgstr[0] "Datenbankaktualisierung abgeschlossen – {count} Datenbank aktualisiert"
 msgstr[1] ""
 "Datenbankaktualisierung abgeschlossen – {count} Datenbanken aktualisiert"
 
@@ -2300,8 +2297,7 @@ msgstr "Datenbankaktualisierung abgeschlossen – bereits aktuell"
 #: crates/clamui-core/src/updater.rs:1923
 #: desktop/src-tauri/src/notifications.rs:176
 msgid "Database update completed with rate limit warnings"
-msgstr ""
-"Datenbankaktualisierung mit Warnungen zur Abrufbegrenzung abgeschlossen"
+msgstr "Datenbankaktualisierung mit Warnungen zur Abrufbegrenzung abgeschlossen"
 
 #: crates/clamui-core/src/updater.rs:2015
 msgid "Selected freshclam config does not exist: {path}"
@@ -2321,72 +2317,139 @@ msgstr ""
 msgid "Cannot read the FreshClam configuration file."
 msgstr "Die FreshClam-Konfigurationsdatei konnte nicht gelesen werden."
 
-#: crates/clamui-core/src/virustotal.rs:820
+#: crates/clamui-core/src/virustotal.rs:1658
 msgid "File too large ({size}MB). Maximum size is {max}MB"
 msgstr "Datei zu groß ({size}MB). Maximale Größe beträgt {max}MB"
 
-#: crates/clamui-core/src/virustotal.rs:824
+#: crates/clamui-core/src/virustotal.rs:1662
+msgid ""
+"Daily VirusTotal request limit reached. Try again later or raise the limit "
+"in Preferences."
+msgstr ""
+"Tägliches VirusTotal-Anfragelimit erreicht. Versuchen Sie es später erneut "
+"oder erhöhen Sie das Limit in den Einstellungen."
+
+#: crates/clamui-core/src/virustotal.rs:1667
 msgid "Invalid file path"
 msgstr "Ungültiger Dateipfad"
 
-#: crates/clamui-core/src/virustotal.rs:826
+#: crates/clamui-core/src/virustotal.rs:1669
 msgid "Path is not a regular file"
 msgstr "Pfad ist keine reguläre Datei"
 
-#: crates/clamui-core/src/virustotal.rs:828
+#: crates/clamui-core/src/virustotal.rs:1671
 msgid "File changed while hashing"
 msgstr "Datei wurde beim Hashen geändert"
 
-#: crates/clamui-core/src/virustotal.rs:830
+#: crates/clamui-core/src/virustotal.rs:1673
 msgid "File changed before upload"
 msgstr "Datei wurde vor dem Hochladen geändert"
 
-#: crates/clamui-core/src/virustotal.rs:832
-msgid "File changed during upload"
-msgstr "Datei wurde während des Hochladens geändert"
+#: crates/clamui-core/src/virustotal.rs:1675
+msgid "Not enough disk space for the private upload copy."
+msgstr ""
+"Für die private Upload-Kopie ist nicht genügend Speicherplatz verfügbar."
 
-#: crates/clamui-core/src/virustotal.rs:841
+#: crates/clamui-core/src/virustotal.rs:1677
+msgid "Cannot prepare the private upload copy."
+msgstr "Die private Upload-Kopie konnte nicht vorbereitet werden."
+
+#. Translators: ID means identifier for the VirusTotal analysis.
+#: crates/clamui-core/src/virustotal.rs:1679
+msgid "Upload response is missing an analysis ID"
+msgstr "In der Upload-Antwort fehlt die Analyse-ID"
+
+#: crates/clamui-core/src/virustotal.rs:1685
+msgid "Could not retrieve the VirusTotal analysis"
+msgstr "Die VirusTotal-Analyse konnte nicht abgerufen werden"
+
+#: crates/clamui-core/src/virustotal.rs:1687
+msgid "Invalid VirusTotal analysis response"
+msgstr "Ungültige Antwort zur VirusTotal-Analyse"
+
+#. Translators: Keep HTTPS_PROXY unchanged; it is the name of an environment variable.
+#: crates/clamui-core/src/virustotal.rs:1689
+msgid ""
+"Could not connect to VirusTotal. If your network requires a proxy, set it in "
+"the system proxy settings or in HTTPS_PROXY."
+msgstr ""
+"Keine Verbindung zu VirusTotal möglich. Wenn Ihr Netzwerk einen Proxy "
+"benötigt, legen Sie ihn in den Proxy-Einstellungen des Systems oder in "
+"HTTPS_PROXY fest."
+
+#. Translators: Keep HTTPS_PROXY unchanged; it is the name of an environment variable.
+#: crates/clamui-core/src/virustotal.rs:1695
+msgid ""
+"The system proxy settings only offer a SOCKS proxy, which VirusTotal lookups "
+"cannot use. Configure an HTTP proxy or set HTTPS_PROXY."
+msgstr ""
+"Die System-Proxy-Einstellungen bieten nur einen SOCKS-Proxy an, den "
+"VirusTotal-Abfragen nicht nutzen können. Richten Sie einen HTTP-Proxy ein "
+"oder setzen Sie HTTPS_PROXY."
+
+#: crates/clamui-core/src/virustotal.rs:1701
+msgid "VirusTotal report is missing scan statistics"
+msgstr "Im VirusTotal-Bericht fehlt die Scanstatistik"
+
+#: crates/clamui-core/src/virustotal.rs:1703
+msgid "No VirusTotal engine returned a usable result."
+msgstr "Keine VirusTotal-Scan-Engine hat ein verwertbares Ergebnis geliefert."
+
+#: crates/clamui-core/src/virustotal.rs:1705
+msgid "VirusTotal received the file. Check its analysis status on VirusTotal."
+msgstr ""
+"VirusTotal hat die Datei erhalten. Prüfen Sie den Analysestatus auf "
+"VirusTotal."
+
+#: crates/clamui-core/src/virustotal.rs:1717
+#: desktop/src-tauri/src/notifications.rs:202
 msgid "VirusTotal: Clean scan"
 msgstr "VirusTotal: Scan ohne Fund"
 
-#: crates/clamui-core/src/virustotal.rs:844
+#: crates/clamui-core/src/virustotal.rs:1720
+#: desktop/src-tauri/src/notifications.rs:204
 msgid "VirusTotal: {detections}/{total} engines detected threats"
 msgstr "VirusTotal: {detections}/{total} Engines haben Bedrohungen erkannt"
 
-#: crates/clamui-core/src/virustotal.rs:851
+#: crates/clamui-core/src/virustotal.rs:1727
+#: desktop/src-tauri/src/notifications.rs:208
 msgid "VirusTotal: Threats detected"
 msgstr "VirusTotal: Bedrohungen erkannt"
 
-#: crates/clamui-core/src/virustotal.rs:852
+#: crates/clamui-core/src/virustotal.rs:1728
+#: desktop/src-tauri/src/notifications.rs:210
 msgid "VirusTotal: Rate limit exceeded"
 msgstr "VirusTotal: Ratenbegrenzung überschritten"
 
-#: crates/clamui-core/src/virustotal.rs:853
+#: crates/clamui-core/src/virustotal.rs:1729
+#: desktop/src-tauri/src/notifications.rs:209
 msgid "VirusTotal: Analysis pending"
 msgstr "VirusTotal: Analyse ausstehend"
 
-#: crates/clamui-core/src/virustotal.rs:856
+#: crates/clamui-core/src/virustotal.rs:1732
 msgid "VirusTotal: File not previously analyzed"
 msgstr "VirusTotal: Datei wurde zuvor nicht analysiert"
 
-#: crates/clamui-core/src/virustotal.rs:858
+#: crates/clamui-core/src/virustotal.rs:1734
+#: desktop/src-tauri/src/notifications.rs:211
 msgid "VirusTotal: File too large for upload"
 msgstr "VirusTotal: Datei ist für den Upload zu groß"
 
-#: crates/clamui-core/src/virustotal.rs:859
+#: crates/clamui-core/src/virustotal.rs:1735
+#: desktop/src-tauri/src/notifications.rs:212
 msgid "VirusTotal: Scan error"
 msgstr "VirusTotal: Scan-Fehler"
 
-#: crates/clamui-core/src/virustotal.rs:864
+#: crates/clamui-core/src/virustotal.rs:1740
 msgid "Detections: {detections}/{total}"
 msgstr "Erkennungen: {detections}/{total}"
 
-#: crates/clamui-core/src/virustotal.rs:878
+#: crates/clamui-core/src/virustotal.rs:1757
 msgid "Error: {error}"
 msgstr "Fehler: {error}"
 
 #. Translators: Keep `API` unchanged as the abbreviation for application programming interface.
-#: crates/clamui-core/src/virustotal.rs:986
+#: crates/clamui-core/src/virustotal.rs:1949
 msgid "API key saved"
 msgstr "API-Schlüssel gespeichert"
 
@@ -2439,19 +2502,15 @@ msgstr "Datenbankaktualisierung abgebrochen"
 msgid "Database Update Failed"
 msgstr "Datenbankaktualisierung fehlgeschlagen"
 
-#: desktop/src-tauri/src/notifications.rs:199
-msgid "VirusTotal Analysis Complete"
-msgstr "VirusTotal-Analyse abgeschlossen"
-
-#: desktop/src-tauri/src/notifications.rs:206
+#: desktop/src-tauri/src/notifications.rs:238
 msgid "Scanning Device"
 msgstr "Gerät wird gescannt"
 
-#: desktop/src-tauri/src/notifications.rs:213
+#: desktop/src-tauri/src/notifications.rs:245
 msgid "Device Scan Complete"
 msgstr "Gerätescan abgeschlossen"
 
-#: desktop/src-tauri/src/notifications.rs:220
+#: desktop/src-tauri/src/notifications.rs:252
 msgid "Security Audit Complete"
 msgstr "Sicherheitsprüfung abgeschlossen"
 
@@ -2529,7 +2588,7 @@ msgstr "Öffnen"
 msgid "Dashboard"
 msgstr "Dashboard"
 
-#: desktop/src/App.tsx:119 desktop/src/pages/Scan.tsx:532
+#: desktop/src/App.tsx:119 desktop/src/pages/Scan.tsx:655
 msgid "Scan"
 msgstr "Scan"
 
@@ -2538,7 +2597,7 @@ msgstr "Scan"
 msgid "Database"
 msgstr "Datenbank"
 
-#: desktop/src/App.tsx:123 desktop/src/pages/Logs.tsx:359
+#: desktop/src/App.tsx:123 desktop/src/pages/Logs.tsx:368
 #: desktop/src/pages/ScanOverview.tsx:80
 msgid "Logs"
 msgstr "Protokolle"
@@ -2568,8 +2627,8 @@ msgstr "Einstellungen"
 msgid "Profiles"
 msgstr "Profile"
 
-#: desktop/src/App.tsx:139 desktop/src/pages/Results.tsx:285
-#: desktop/src/pages/Results.tsx:286
+#: desktop/src/App.tsx:139 desktop/src/pages/Results.tsx:299
+#: desktop/src/pages/Results.tsx:300
 msgid "Results"
 msgstr "Ergebnisse"
 
@@ -2579,7 +2638,7 @@ msgstr "Link konnte nicht geöffnet werden"
 
 #. Translators: The em dash separates the two clauses; use your language's usual dash and spacing.
 #: desktop/src/App.tsx:424 desktop/src/App.tsx:439 desktop/src/App.tsx:457
-#: desktop/src/pages/Scan.tsx:323
+#: desktop/src/pages/Scan.tsx:446
 msgid "Scan in progress — wait for it to finish before changing targets"
 msgstr ""
 "Ein Scan läuft – warten Sie auf seinen Abschluss, bevor Sie die Ziele ändern"
@@ -2611,7 +2670,7 @@ msgid "Back"
 msgstr "Zurück"
 
 #: desktop/src/App.tsx:958 desktop/src/pages/Profiles.tsx:109
-#: desktop/src/pages/Scan.tsx:189
+#: desktop/src/pages/Scan.tsx:293
 msgid "Saving…"
 msgstr "Wird gespeichert …"
 
@@ -2721,18 +2780,19 @@ msgstr ""
 "Wählen Sie, ob ClamUI im Infobereich verfügbar bleiben oder vollständig "
 "beendet werden soll."
 
-#: desktop/src/App.tsx:1119 desktop/src/pages/Scan.tsx:190
+#: desktop/src/App.tsx:1119 desktop/src/pages/Scan.tsx:294
 msgid "Remember my choice"
 msgstr "Auswahl merken"
 
 #: desktop/src/App.tsx:1120 desktop/src/App.tsx:1124
 #: desktop/src/ScanProgressPanel.tsx:32 desktop/src/pages/Database.tsx:337
-#: desktop/src/pages/Database.tsx:369 desktop/src/pages/Logs.tsx:413
+#: desktop/src/pages/Database.tsx:369 desktop/src/pages/Logs.tsx:422
 #: desktop/src/pages/Network.tsx:462 desktop/src/pages/Profiles.tsx:245
 #: desktop/src/pages/Profiles.tsx:246 desktop/src/pages/Quarantine.tsx:319
-#: desktop/src/pages/Results.tsx:210 desktop/src/pages/Scan.tsx:562
-#: desktop/src/pages/SettingsPreferences.tsx:393
-#: desktop/src/pages/SettingsPreferences.tsx:482
+#: desktop/src/pages/Results.tsx:210 desktop/src/pages/Scan.tsx:280
+#: desktop/src/pages/Scan.tsx:286 desktop/src/pages/Scan.tsx:685
+#: desktop/src/pages/SettingsPreferences.tsx:398
+#: desktop/src/pages/SettingsPreferences.tsx:487
 msgid "Cancel"
 msgstr "Abbrechen"
 
@@ -2838,7 +2898,7 @@ msgid "Could not copy configuration path."
 msgstr "Konfigurationspfad konnte nicht in die Zwischenablage kopiert werden."
 
 #: desktop/src/ConfigurationRecovery.tsx:82 desktop/src/pages/Results.tsx:200
-#: desktop/src/pages/Results.tsx:229
+#: desktop/src/pages/Results.tsx:243
 msgid "Copy Path"
 msgstr "Pfad kopieren"
 
@@ -2848,8 +2908,7 @@ msgstr "Konfigurationsinhalt in die Zwischenablage kopiert"
 
 #: desktop/src/ConfigurationRecovery.tsx:86
 msgid "Could not copy configuration content."
-msgstr ""
-"Konfigurationsinhalt konnte nicht in die Zwischenablage kopiert werden."
+msgstr "Konfigurationsinhalt konnte nicht in die Zwischenablage kopiert werden."
 
 #: desktop/src/ConfigurationRecovery.tsx:87
 msgid "Copy Content"
@@ -2964,7 +3023,7 @@ msgid "Target {index}/{count}: {path}"
 msgstr "Ziel {index}/{count}: {path}"
 
 #: desktop/src/ScanProgressPanel.tsx:19 desktop/src/pages/Results.tsx:110
-#: desktop/src/pages/Results.tsx:177 desktop/src/pages/Scan.tsx:523
+#: desktop/src/pages/Results.tsx:177 desktop/src/pages/Scan.tsx:646
 msgid "Scan target"
 msgstr "Scan-Ziel"
 
@@ -2986,7 +3045,7 @@ msgstr "Warten auf Scandaten …"
 msgid "Scan progress"
 msgstr "Scan-Fortschritt"
 
-#: desktop/src/ScanProgressPanel.tsx:28 desktop/src/pages/Scan.tsx:560
+#: desktop/src/ScanProgressPanel.tsx:28 desktop/src/pages/Scan.tsx:683
 #: desktop/src/pages/Statistics.tsx:161
 msgid "{count} threat"
 msgid_plural "{count} threats"
@@ -3052,13 +3111,13 @@ msgid "Cancelled"
 msgstr "Abgebrochen"
 
 #: desktop/src/i18n.ts:107 desktop/src/pages/Audit.tsx:70
-#: desktop/src/pages/Components.tsx:150 desktop/src/pages/Logs.tsx:104
-#: desktop/src/pages/Logs.tsx:122 desktop/src/pages/Network.tsx:121
+#: desktop/src/pages/Components.tsx:150 desktop/src/pages/Logs.tsx:112
+#: desktop/src/pages/Logs.tsx:130 desktop/src/pages/Network.tsx:121
 #: desktop/src/pages/Results.tsx:56 desktop/src/pages/Results.tsx:70
 #: desktop/src/pages/Results.tsx:77 desktop/src/pages/ScanOverview.tsx:59
 #: desktop/src/pages/ScanOverview.tsx:60
-#: desktop/src/pages/SettingsPreferences.tsx:456
-#: desktop/src/pages/SettingsPreferences.tsx:480
+#: desktop/src/pages/SettingsPreferences.tsx:461
+#: desktop/src/pages/SettingsPreferences.tsx:485
 #: desktop/src/pages/Statistics.tsx:142
 msgid "Unknown"
 msgstr "Unbekannt"
@@ -3092,7 +3151,7 @@ msgid "Pass"
 msgstr "Bestanden"
 
 #: desktop/src/pages/Audit.tsx:67 desktop/src/pages/Audit.tsx:579
-#: desktop/src/pages/Database.tsx:85 desktop/src/pages/Logs.tsx:120
+#: desktop/src/pages/Database.tsx:85 desktop/src/pages/Logs.tsx:128
 msgid "Warning"
 msgstr "Warnung"
 
@@ -3100,7 +3159,7 @@ msgstr "Warnung"
 msgid "Fail"
 msgstr "Nicht bestanden"
 
-#: desktop/src/pages/Audit.tsx:69 desktop/src/pages/Logs.tsx:121
+#: desktop/src/pages/Audit.tsx:69 desktop/src/pages/Logs.tsx:129
 msgid "Skipped"
 msgstr "Übersprungen"
 
@@ -3144,8 +3203,8 @@ msgstr ""
 msgid ""
 "One or more essential checks need your attention. Review Essentials below."
 msgstr ""
-"Eine oder mehrere wichtige Prüfungen benötigen Ihre Aufmerksamkeit. Siehe "
-"„Wichtigste Prüfungen“ unten."
+"Eine oder mehrere wichtige Prüfungen benötigen Ihre Aufmerksamkeit. Siehe „"
+"Wichtigste Prüfungen“ unten."
 
 #: desktop/src/pages/Audit.tsx:294
 msgid "Essentials"
@@ -3197,8 +3256,7 @@ msgstr "{tool}-Prüfung abgeschlossen"
 
 #: desktop/src/pages/Audit.tsx:433
 msgid "The audit supplied an unsupported GUI launch action."
-msgstr ""
-"Die Prüfung hat eine nicht unterstützte GUI-Startaktion bereitgestellt."
+msgstr "Die Prüfung hat eine nicht unterstützte GUI-Startaktion bereitgestellt."
 
 #: desktop/src/pages/Audit.tsx:438
 msgid "The selected application did not start"
@@ -3382,9 +3440,9 @@ msgid "Could not copy command: {error}"
 msgstr "Befehl konnte nicht kopiert werden: {error}"
 
 #: desktop/src/pages/Audit.tsx:675 desktop/src/pages/Components.tsx:277
-#: desktop/src/pages/Logs.tsx:389 desktop/src/pages/Logs.tsx:414
-#: desktop/src/pages/Scan.tsx:560 desktop/src/pages/Scan.tsx:564
-#: desktop/src/pages/SettingsPreferences.tsx:480
+#: desktop/src/pages/Logs.tsx:398 desktop/src/pages/Logs.tsx:423
+#: desktop/src/pages/Scan.tsx:683 desktop/src/pages/Scan.tsx:687
+#: desktop/src/pages/SettingsPreferences.tsx:485
 msgid "Copy"
 msgstr "Kopieren"
 
@@ -3481,7 +3539,7 @@ msgstr ""
 "verfügbar, prüfen Sie die Socket-Berechtigungen und führen Sie aus: "
 "clamdscan --config-file=/etc/clamd.d/scan.conf --ping 3"
 
-#: desktop/src/pages/Components.tsx:147 desktop/src/pages/Logs.tsx:98
+#: desktop/src/pages/Components.tsx:147 desktop/src/pages/Logs.tsx:106
 msgid "Running"
 msgstr "Aktiv"
 
@@ -3490,11 +3548,11 @@ msgstr "Aktiv"
 msgid "Installed"
 msgstr "Installiert"
 
-#: desktop/src/pages/Components.tsx:148 desktop/src/pages/Logs.tsx:100
+#: desktop/src/pages/Components.tsx:148 desktop/src/pages/Logs.tsx:108
 msgid "Stopped"
 msgstr "Gestoppt"
 
-#: desktop/src/pages/Components.tsx:149 desktop/src/pages/Logs.tsx:102
+#: desktop/src/pages/Components.tsx:149 desktop/src/pages/Logs.tsx:110
 #: desktop/src/pages/SettingsPreferences.tsx:275
 msgid "Not installed"
 msgstr "Nicht installiert"
@@ -3516,7 +3574,7 @@ msgid "Checking…"
 msgstr "Wird geprüft …"
 
 #: desktop/src/pages/Components.tsx:208 desktop/src/pages/Database.tsx:291
-#: desktop/src/pages/Scan.tsx:537
+#: desktop/src/pages/Scan.tsx:660
 msgid "Refresh status"
 msgstr "Status aktualisieren"
 
@@ -3629,8 +3687,8 @@ msgid ""
 msgstr ""
 "Die Auswahl der Datei behält den Pfad in diesem ausstehenden Vorschlag bei, "
 "der validiert und automatisch gespeichert wird, wenn Sie diesen Abschnitt "
-"verlassen. Eine Autorisierung wird nur angefordert, wenn Sie ausdrücklich "
-"„Lesen autorisieren“ wählen."
+"verlassen. Eine Autorisierung wird nur angefordert, wenn Sie ausdrücklich „"
+"Lesen autorisieren“ wählen."
 
 #: desktop/src/pages/ConfigPreferences.tsx:297
 #: desktop/src/pages/ConfigPreferences.tsx:414
@@ -3654,7 +3712,7 @@ msgstr "Nach unten"
 #: desktop/src/pages/ConfigPreferences.tsx:327
 #: desktop/src/pages/ConfigPreferences.tsx:403
 #: desktop/src/pages/Profiles.tsx:96 desktop/src/pages/Profiles.tsx:103
-#: desktop/src/pages/Profiles.tsx:104 desktop/src/pages/Scan.tsx:553
+#: desktop/src/pages/Profiles.tsx:104 desktop/src/pages/Scan.tsx:676
 #: desktop/src/pages/SettingsPreferences.tsx:279
 msgid "Remove"
 msgstr "Entfernen"
@@ -4151,7 +4209,7 @@ msgid "Used for monthly scans."
 msgstr "Wird für monatliche Scans verwendet."
 
 #: desktop/src/pages/ConfigPreferences.tsx:982
-#: desktop/src/pages/Profiles.tsx:95 desktop/src/pages/Scan.tsx:552
+#: desktop/src/pages/Profiles.tsx:95 desktop/src/pages/Scan.tsx:675
 msgid "Scan Targets"
 msgstr "Scan-Ziele"
 
@@ -4164,7 +4222,7 @@ msgstr ""
 "Verzeichnis, ohne es als explizites Ziel zu speichern."
 
 #: desktop/src/pages/ConfigPreferences.tsx:984
-#: desktop/src/pages/SettingsPreferences.tsx:371
+#: desktop/src/pages/SettingsPreferences.tsx:375
 msgid "Skip on Battery"
 msgstr "Bei Akkubetrieb überspringen"
 
@@ -4441,79 +4499,83 @@ msgstr ""
 "Bestehende Definitionen bleiben verfügbar, bis ein Austausch erfolgreich "
 "ist; schlägt die Übernahme fehl, werden sie wiederhergestellt."
 
-#: desktop/src/pages/Logs.tsx:77
+#: desktop/src/pages/Logs.tsx:83
 msgid "{seconds} second"
 msgid_plural "{seconds} seconds"
 msgstr[0] "{seconds} Sekunde"
 msgstr[1] "{seconds} Sekunden"
 
-#: desktop/src/pages/Logs.tsx:89 desktop/src/pages/Profiles.tsx:103
+#: desktop/src/pages/Logs.tsx:95 desktop/src/pages/Profiles.tsx:103
 #: desktop/src/pages/Quarantine.tsx:304
 msgid "Path"
 msgstr "Pfad"
 
-#: desktop/src/pages/Logs.tsx:118
+#: desktop/src/pages/Logs.tsx:126
 msgid "Success"
 msgstr "Erfolgreich"
 
-#: desktop/src/pages/Logs.tsx:119
+#: desktop/src/pages/Logs.tsx:127
 msgid "Up to date"
 msgstr "Aktuell"
 
-#: desktop/src/pages/Logs.tsx:164
+#: desktop/src/pages/Logs.tsx:131 desktop/src/pages/Results.tsx:66
+msgid "Pending"
+msgstr "Ausstehend"
+
+#: desktop/src/pages/Logs.tsx:173
 msgid "Failed to load historical logs: {error}"
 msgstr "Verlauf konnte nicht geladen werden: {error}"
 
-#: desktop/src/pages/Logs.tsx:179
+#: desktop/src/pages/Logs.tsx:188
 msgid "Log updates are unavailable: {error}"
 msgstr "Protokollaktualisierungen sind nicht verfügbar: {error}"
 
-#: desktop/src/pages/Logs.tsx:192 desktop/src/pages/Logs.tsx:208
+#: desktop/src/pages/Logs.tsx:201 desktop/src/pages/Logs.tsx:217
 msgid "Unable to determine ClamAV daemon status."
 msgstr "Der Status des ClamAV-Daemons konnte nicht ermittelt werden."
 
-#: desktop/src/pages/Logs.tsx:201
+#: desktop/src/pages/Logs.tsx:210
 msgid "ClamAV daemon is not running."
 msgstr "ClamAV-Daemon läuft nicht"
 
-#: desktop/src/pages/Logs.tsx:204
+#: desktop/src/pages/Logs.tsx:213
 msgid "ClamAV daemon is not installed."
 msgstr "ClamAV ist nicht installiert"
 
-#: desktop/src/pages/Logs.tsx:235
+#: desktop/src/pages/Logs.tsx:244
 msgid "Unable to load daemon logs."
 msgstr "Daemon-Protokolle konnten nicht geladen werden."
 
-#: desktop/src/pages/Logs.tsx:273
+#: desktop/src/pages/Logs.tsx:282
 msgid "The log entry returned by ClamUI was incomplete."
 msgstr "Der von ClamUI zurückgegebene Protokolleintrag war unvollständig."
 
-#: desktop/src/pages/Logs.tsx:276
+#: desktop/src/pages/Logs.tsx:285
 msgid "Failed to load log details: {error}"
 msgstr "Protokolldetails konnten nicht geladen werden: {error}"
 
-#: desktop/src/pages/Logs.tsx:284 desktop/src/pages/Logs.tsx:294
-#: desktop/src/pages/Logs.tsx:402
+#: desktop/src/pages/Logs.tsx:293 desktop/src/pages/Logs.tsx:303
+#: desktop/src/pages/Logs.tsx:411
 msgid "Text"
 msgstr "Text"
 
-#: desktop/src/pages/Logs.tsx:285 desktop/src/pages/Logs.tsx:295
+#: desktop/src/pages/Logs.tsx:294 desktop/src/pages/Logs.tsx:304
 msgid "Exported selected log."
 msgstr "Ausgewähltes Protokoll exportiert."
 
-#: desktop/src/pages/Logs.tsx:285
+#: desktop/src/pages/Logs.tsx:294
 msgid "Exported all logs."
 msgstr "Alle Protokolle exportiert."
 
-#: desktop/src/pages/Logs.tsx:287
+#: desktop/src/pages/Logs.tsx:296
 msgid "Failed to export logs"
 msgstr "Protokolle konnten nicht exportiert werden"
 
-#: desktop/src/pages/Logs.tsx:297
+#: desktop/src/pages/Logs.tsx:306
 msgid "Failed to export log"
 msgstr "Protokoll konnte nicht exportiert werden"
 
-#: desktop/src/pages/Logs.tsx:305
+#: desktop/src/pages/Logs.tsx:314
 msgid ""
 "Log details are too large for the clipboard. Choose an export destination "
 "instead."
@@ -4521,164 +4583,162 @@ msgstr ""
 "Die Protokolldetails sind für die Zwischenablage zu groß. Wählen Sie "
 "stattdessen ein Exportziel."
 
-#: desktop/src/pages/Logs.tsx:311
+#: desktop/src/pages/Logs.tsx:320
 msgid "Log details copied to clipboard"
 msgstr "Protokolldetails in die Zwischenablage kopiert"
 
-#: desktop/src/pages/Logs.tsx:313
+#: desktop/src/pages/Logs.tsx:322
 msgid "Failed to copy log details"
 msgstr "Protokolldetails konnten nicht kopiert werden"
 
-#: desktop/src/pages/Logs.tsx:325
+#: desktop/src/pages/Logs.tsx:334
 msgid "Daemon logs copied to clipboard"
 msgstr "Daemon-Protokolle in die Zwischenablage kopiert"
 
-#: desktop/src/pages/Logs.tsx:327
+#: desktop/src/pages/Logs.tsx:336
 msgid "Failed to copy daemon logs"
 msgstr "Daemon-Protokolle konnten nicht kopiert werden"
 
-#: desktop/src/pages/Logs.tsx:338
+#: desktop/src/pages/Logs.tsx:347
 msgid "Historical logs were cleared with {count} cleanup failure."
 msgid_plural "Historical logs were cleared with {count} cleanup failures."
-msgstr[0] ""
-"Historische Protokolle wurden mit {count} Bereinigungsfehler gelöscht."
-msgstr[1] ""
-"Historische Protokolle wurden mit {count} Bereinigungsfehlern gelöscht."
+msgstr[0] "Historische Protokolle wurden mit {count} Bereinigungsfehler gelöscht."
+msgstr[1] "Historische Protokolle wurden mit {count} Bereinigungsfehlern gelöscht."
 
-#: desktop/src/pages/Logs.tsx:344
+#: desktop/src/pages/Logs.tsx:353
 msgid "Historical logs cleared."
 msgstr "Historische Protokolle gelöscht."
 
-#: desktop/src/pages/Logs.tsx:347
+#: desktop/src/pages/Logs.tsx:356
 msgid "Failed to clear logs: {error}"
 msgstr "Protokolle konnten nicht gelöscht werden: {error}"
 
-#: desktop/src/pages/Logs.tsx:352
+#: desktop/src/pages/Logs.tsx:361
 msgid "Select a log entry to view details."
 msgstr "Wählen Sie einen Protokolleintrag aus, um Details anzuzeigen."
 
-#: desktop/src/pages/Logs.tsx:353
+#: desktop/src/pages/Logs.tsx:362
 msgid "Error loading daemon logs"
 msgstr "Fehler beim Laden der Daemon-Protokolle"
 
-#: desktop/src/pages/Logs.tsx:359
+#: desktop/src/pages/Logs.tsx:368
 msgid "Review previous scan and update operations."
 msgstr "Frühere Scan- und Aktualisierungsvorgänge anzeigen."
 
-#: desktop/src/pages/Logs.tsx:360
+#: desktop/src/pages/Logs.tsx:369
 msgid "Log source"
 msgstr "Protokollquelle"
 
-#: desktop/src/pages/Logs.tsx:361 desktop/src/pages/Logs.tsx:367
+#: desktop/src/pages/Logs.tsx:370 desktop/src/pages/Logs.tsx:376
 msgid "Historical Logs"
 msgstr "Historische Protokolle"
 
-#: desktop/src/pages/Logs.tsx:362 desktop/src/pages/Logs.tsx:399
+#: desktop/src/pages/Logs.tsx:371 desktop/src/pages/Logs.tsx:408
 msgid "ClamAV Daemon"
 msgstr "ClamAV-Daemon"
 
-#: desktop/src/pages/Logs.tsx:367
+#: desktop/src/pages/Logs.tsx:376
 msgid "Previous scan and update operations"
 msgstr "Frühere Scan- und Aktualisierungsvorgänge"
 
-#: desktop/src/pages/Logs.tsx:368 desktop/src/pages/Logs.tsx:401
+#: desktop/src/pages/Logs.tsx:377 desktop/src/pages/Logs.tsx:410
 #: desktop/src/pages/Network.tsx:402 desktop/src/pages/Quarantine.tsx:296
-#: desktop/src/pages/SettingsPreferences.tsx:393
-#: desktop/src/pages/SettingsPreferences.tsx:475
+#: desktop/src/pages/SettingsPreferences.tsx:398
+#: desktop/src/pages/SettingsPreferences.tsx:480
 #: desktop/src/pages/Statistics.tsx:234
 msgid "Refresh"
 msgstr "Aktualisieren"
 
-#: desktop/src/pages/Logs.tsx:369 desktop/src/pages/Logs.tsx:391
+#: desktop/src/pages/Logs.tsx:378 desktop/src/pages/Logs.tsx:400
 msgid "Export CSV"
 msgstr "CSV exportieren"
 
-#: desktop/src/pages/Logs.tsx:370 desktop/src/pages/Logs.tsx:392
-#: desktop/src/pages/Results.tsx:229
+#: desktop/src/pages/Logs.tsx:379 desktop/src/pages/Logs.tsx:401
+#: desktop/src/pages/Results.tsx:243
 msgid "Export JSON"
 msgstr "JSON exportieren"
 
-#: desktop/src/pages/Logs.tsx:371 desktop/src/pages/Logs.tsx:413
-#: desktop/src/pages/Scan.tsx:552
+#: desktop/src/pages/Logs.tsx:380 desktop/src/pages/Logs.tsx:422
+#: desktop/src/pages/Scan.tsx:675
 msgid "Clear All"
 msgstr "Alle löschen"
 
-#: desktop/src/pages/Logs.tsx:374
+#: desktop/src/pages/Logs.tsx:383
 msgid "Loading logs…"
 msgstr "Protokolle werden geladen …"
 
-#: desktop/src/pages/Logs.tsx:374
+#: desktop/src/pages/Logs.tsx:383
 msgid "No historical logs yet."
 msgstr "Noch keine historischen Protokolle vorhanden."
 
-#: desktop/src/pages/Logs.tsx:381
+#: desktop/src/pages/Logs.tsx:390
 msgid "{shown} of {total} loaded log shown"
 msgid_plural "{shown} of {total} loaded logs shown"
 msgstr[0] "Angezeigt: {shown} von {total} geladenem Protokoll"
 msgstr[1] "Angezeigt: {shown} von {total} geladenen Protokollen"
 
-#: desktop/src/pages/Logs.tsx:382 desktop/src/pages/Network.tsx:450
+#: desktop/src/pages/Logs.tsx:391 desktop/src/pages/Network.tsx:450
 msgid "Load More"
 msgstr "Mehr laden"
 
-#: desktop/src/pages/Logs.tsx:382
+#: desktop/src/pages/Logs.tsx:391
 msgid "Show All ({count})"
 msgstr "Alle anzeigen ({count})"
 
-#: desktop/src/pages/Logs.tsx:388 desktop/src/pages/Logs.tsx:393
+#: desktop/src/pages/Logs.tsx:397 desktop/src/pages/Logs.tsx:402
 msgid "Log Details"
 msgstr "Protokolldetails"
 
-#: desktop/src/pages/Logs.tsx:390 desktop/src/pages/Logs.tsx:402
+#: desktop/src/pages/Logs.tsx:399 desktop/src/pages/Logs.tsx:411
 msgid "Export Text"
 msgstr "Text exportieren"
 
-#: desktop/src/pages/Logs.tsx:393 desktop/src/pages/Logs.tsx:403
-#: desktop/src/pages/Results.tsx:204 desktop/src/pages/Scan.tsx:560
+#: desktop/src/pages/Logs.tsx:402 desktop/src/pages/Logs.tsx:412
+#: desktop/src/pages/Results.tsx:204 desktop/src/pages/Scan.tsx:683
 msgid "Fullscreen"
 msgstr "Vollbild"
 
-#: desktop/src/pages/Logs.tsx:399
+#: desktop/src/pages/Logs.tsx:408
 msgid "Live host daemon log output."
 msgstr "Live-Ausgabe des Daemon-Protokolls auf dem Host."
 
-#: desktop/src/pages/Logs.tsx:400
+#: desktop/src/pages/Logs.tsx:409
 msgid "Stop Live Updates"
 msgstr "Live-Aktualisierungen beenden"
 
-#: desktop/src/pages/Logs.tsx:400
+#: desktop/src/pages/Logs.tsx:409
 msgid "Start Live Updates"
 msgstr "Live-Aktualisierungen starten"
 
-#: desktop/src/pages/Logs.tsx:402
+#: desktop/src/pages/Logs.tsx:411
 msgid "Exported daemon logs."
 msgstr "Daemon-Protokolle exportiert."
 
-#: desktop/src/pages/Logs.tsx:402
+#: desktop/src/pages/Logs.tsx:411
 msgid "Failed to export daemon logs"
 msgstr "Daemon-Protokolle konnten nicht exportiert werden"
 
-#: desktop/src/pages/Logs.tsx:403
+#: desktop/src/pages/Logs.tsx:412
 msgid "Daemon Logs"
 msgstr "Daemon-Protokolle"
 
-#: desktop/src/pages/Logs.tsx:406
+#: desktop/src/pages/Logs.tsx:415
 msgid "Checking daemon status…"
 msgstr "Daemon-Status wird geprüft …"
 
-#: desktop/src/pages/Logs.tsx:407
+#: desktop/src/pages/Logs.tsx:416
 msgid "Live refresh is active every 3 seconds."
 msgstr "Live-Aktualisierung erfolgt alle 3 Sekunden."
 
-#: desktop/src/pages/Logs.tsx:408
+#: desktop/src/pages/Logs.tsx:417
 msgid "Daemon logs will appear here after a successful read."
 msgstr "Daemon-Protokolle werden hier nach erfolgreichem Auslesen angezeigt."
 
-#: desktop/src/pages/Logs.tsx:413
+#: desktop/src/pages/Logs.tsx:422
 msgid "Clear All Logs?"
 msgstr "Alle Protokolle löschen?"
 
-#: desktop/src/pages/Logs.tsx:413
+#: desktop/src/pages/Logs.tsx:422
 msgid ""
 "This will permanently delete all historical logs. This action cannot be "
 "undone."
@@ -4815,8 +4875,8 @@ msgstr "Wird aktualisiert …"
 
 #: desktop/src/pages/Network.tsx:402 desktop/src/pages/ScanOverview.tsx:59
 #: desktop/src/pages/ScanOverview.tsx:66
-#: desktop/src/pages/SettingsPreferences.tsx:472
-#: desktop/src/pages/SettingsPreferences.tsx:475
+#: desktop/src/pages/SettingsPreferences.tsx:477
+#: desktop/src/pages/SettingsPreferences.tsx:480
 msgid "Loading…"
 msgstr "Wird geladen …"
 
@@ -4909,7 +4969,7 @@ msgid "Opening…"
 msgstr "Wird geöffnet…"
 
 #: desktop/src/pages/Preferences.tsx:14
-#: desktop/src/pages/SettingsPreferences.tsx:393
+#: desktop/src/pages/SettingsPreferences.tsx:398
 msgid "Behavior"
 msgstr "Verhalten"
 
@@ -4987,7 +5047,7 @@ msgstr "Namen von Standardprofilen sind geschützt"
 msgid "Description"
 msgstr "Beschreibung"
 
-#: desktop/src/pages/Profiles.tsx:96 desktop/src/pages/Scan.tsx:553
+#: desktop/src/pages/Profiles.tsx:96 desktop/src/pages/Scan.tsx:676
 msgid "No targets added"
 msgstr "Keine Ziele hinzugefügt"
 
@@ -5035,7 +5095,7 @@ msgstr "Profil importiert"
 msgid "Profile export did not return data"
 msgstr "Profil-Export hat keine Daten zurückgegeben"
 
-#: desktop/src/pages/Profiles.tsx:203 desktop/src/pages/Results.tsx:221
+#: desktop/src/pages/Profiles.tsx:203 desktop/src/pages/Results.tsx:235
 msgid "JSON Files"
 msgstr "JSON-Dateien"
 
@@ -5091,7 +5151,7 @@ msgstr "Duplizieren"
 
 #: desktop/src/pages/Profiles.tsx:237 desktop/src/pages/Profiles.tsx:245
 #: desktop/src/pages/Quarantine.tsx:307 desktop/src/pages/Quarantine.tsx:319
-#: desktop/src/pages/SettingsPreferences.tsx:393
+#: desktop/src/pages/SettingsPreferences.tsx:398
 msgid "Delete"
 msgstr "Löschen"
 
@@ -5395,10 +5455,6 @@ msgstr "Virus"
 msgid "Detected"
 msgstr "Erkannt"
 
-#: desktop/src/pages/Results.tsx:66
-msgid "Pending"
-msgstr "Ausstehend"
-
 #: desktop/src/pages/Results.tsx:68
 msgid "Not found"
 msgstr "Nicht gefunden"
@@ -5463,7 +5519,7 @@ msgid "Text Files"
 msgstr "Textdateien"
 
 #: desktop/src/pages/Results.tsx:180 desktop/src/pages/Results.tsx:204
-#: desktop/src/pages/Results.tsx:242
+#: desktop/src/pages/Results.tsx:256
 msgid "Copy or Export"
 msgstr "Kopieren oder exportieren"
 
@@ -5503,7 +5559,7 @@ msgstr "Ausgeschlossen"
 msgid "Exclude"
 msgstr "Ausschließen"
 
-#: desktop/src/pages/Results.tsx:201 desktop/src/pages/Results.tsx:232
+#: desktop/src/pages/Results.tsx:201 desktop/src/pages/Results.tsx:246
 msgid "Show {count} more"
 msgstr "{count} weitere anzeigen"
 
@@ -5517,7 +5573,7 @@ msgstr ""
 "Weitere nicht zugängliche Dateien werden in dieser Ansicht nicht angezeigt."
 
 #: desktop/src/pages/Results.tsx:204 desktop/src/pages/Results.tsx:205
-#: desktop/src/pages/Scan.tsx:560 desktop/src/pages/Scan.tsx:564
+#: desktop/src/pages/Scan.tsx:683 desktop/src/pages/Scan.tsx:687
 msgid "Scan details"
 msgstr "Scan-Details"
 
@@ -5549,233 +5605,260 @@ msgstr ""
 msgid "Quarantining…"
 msgstr "Wird in Quarantäne verschoben …"
 
-#: desktop/src/pages/Results.tsx:229
+#: desktop/src/pages/Results.tsx:243
 msgid "VirusTotal Results"
 msgstr "VirusTotal-Ergebnisse"
 
-#: desktop/src/pages/Results.tsx:229
+#: desktop/src/pages/Results.tsx:243
 msgid "Detections"
 msgstr "Erkennungen"
 
-#: desktop/src/pages/Results.tsx:229 desktop/src/pages/ScanOverview.tsx:72
+#: desktop/src/pages/Results.tsx:243 desktop/src/pages/ScanOverview.tsx:72
 msgid "Last scanned"
 msgstr "Zuletzt gescannt"
 
-#: desktop/src/pages/Results.tsx:229
+#: desktop/src/pages/Results.tsx:243
 msgid "Copy JSON"
 msgstr "JSON kopieren"
 
-#: desktop/src/pages/Results.tsx:229
+#: desktop/src/pages/Results.tsx:243
 msgid "Copy Hash"
 msgstr "Hash kopieren"
 
-#: desktop/src/pages/Results.tsx:229
+#: desktop/src/pages/Results.tsx:243
 msgid "View on VirusTotal"
 msgstr "Auf VirusTotal anzeigen"
 
-#: desktop/src/pages/Results.tsx:232
+#: desktop/src/pages/Results.tsx:246
 msgid "Detection Details"
 msgstr "Erkennungsdetails"
 
-#: desktop/src/pages/Results.tsx:232
+#: desktop/src/pages/Results.tsx:246
 msgid "Large result set: displaying detections in batches."
 msgstr "Große Ergebnismenge: Erkennungen werden stapelweise angezeigt."
 
-#: desktop/src/pages/Results.tsx:232
+#: desktop/src/pages/Results.tsx:246
 msgid "No result"
 msgstr "Kein Ergebnis"
 
-#: desktop/src/pages/Results.tsx:286
+#: desktop/src/pages/Results.tsx:300
 msgid "Review scan findings and take action on detected threats."
 msgstr ""
 "Scan-Ergebnisse prüfen und Maßnahmen gegen erkannte Bedrohungen ergreifen."
 
-#: desktop/src/pages/Results.tsx:286
+#: desktop/src/pages/Results.tsx:300
 msgid "Back to Scan"
 msgstr "Zurück zum Scan"
 
-#: desktop/src/pages/Results.tsx:287
+#: desktop/src/pages/Results.tsx:301
 msgid "No results yet"
 msgstr "Noch keine Ergebnisse"
 
-#: desktop/src/pages/Results.tsx:287
+#: desktop/src/pages/Results.tsx:301
 msgid "Start a scan to see its results here."
 msgstr "Starten Sie einen Scan, um die Ergebnisse hier anzuzeigen."
 
-#: desktop/src/pages/Scan.tsx:97
+#: desktop/src/pages/Scan.tsx:121
 msgid "Scan complete with warnings"
 msgstr "Scan mit Warnungen abgeschlossen"
 
 #. Translators: The em dash separates the two clauses; use your language's usual dash and spacing.
-#: desktop/src/pages/Scan.tsx:98
+#: desktop/src/pages/Scan.tsx:122
 msgid "Scan complete — no threats found"
 msgstr "Scan abgeschlossen – keine Bedrohungen gefunden"
 
 #. Translators: The em dash separates the two clauses; use your language's usual dash and spacing.
-#: desktop/src/pages/Scan.tsx:106
+#: desktop/src/pages/Scan.tsx:130
 msgid "Scan complete — {count} threat detected"
 msgid_plural "Scan complete — {count} threats detected"
 msgstr[0] "Scan abgeschlossen – {count} Bedrohung erkannt"
 msgstr[1] "Scan abgeschlossen – {count} Bedrohungen erkannt"
 
 #. Translators: The em dash separates the two clauses; use your language's usual dash and spacing.
-#: desktop/src/pages/Scan.tsx:116
+#: desktop/src/pages/Scan.tsx:140
 msgid "Scan cancelled — partial results are available"
 msgstr "Scan abgebrochen – unvollständige Ergebnisse sind verfügbar"
 
-#: desktop/src/pages/Scan.tsx:121 desktop/src/pages/Scan.tsx:525
+#: desktop/src/pages/Scan.tsx:145 desktop/src/pages/Scan.tsx:648
 msgid "Scan error"
 msgstr "Scan-Fehler"
 
-#: desktop/src/pages/Scan.tsx:121
+#: desktop/src/pages/Scan.tsx:145
 msgid "Unknown error"
 msgstr "Unbekannter Fehler"
 
-#: desktop/src/pages/Scan.tsx:152
+#: desktop/src/pages/Scan.tsx:243
 msgid "API key must contain exactly 64 hexadecimal characters"
 msgstr "API-Schlüssel muss genau 64 hexadezimale Zeichen enthalten"
 
-#: desktop/src/pages/Scan.tsx:180
+#: desktop/src/pages/Scan.tsx:273
 msgid "VirusTotal Scan"
 msgstr "VirusTotal-Scan"
 
-#: desktop/src/pages/Scan.tsx:181
-msgid ""
-"VirusTotal uploads one file at a time. Only send files you are authorized to "
-"share."
-msgstr ""
-"VirusTotal lädt jeweils eine Datei hoch. Senden Sie nur Dateien, die Sie "
-"weitergeben dürfen."
+#: desktop/src/pages/Scan.tsx:274
+msgid "ClamUI checks the file hash on VirusTotal first."
+msgstr "ClamUI prüft zuerst den Hashwert der Datei bei VirusTotal."
 
-#: desktop/src/pages/Scan.tsx:185
+#: desktop/src/pages/Scan.tsx:279
+msgid "VirusTotal scan progress"
+msgstr "Fortschritt des VirusTotal-Scans"
+
+#: desktop/src/pages/Scan.tsx:282
+msgid "VirusTotal does not know this file. Upload it?"
+msgstr "VirusTotal kennt diese Datei nicht. Möchten Sie sie hochladen?"
+
+#: desktop/src/pages/Scan.tsx:283
+msgid "VirusTotal may share uploaded files with its premium customers."
+msgstr "VirusTotal kann hochgeladene Dateien mit seinen Premium-Kunden teilen."
+
+#: desktop/src/pages/Scan.tsx:285
+msgid "Upload"
+msgstr "Hochladen"
+
+#: desktop/src/pages/Scan.tsx:289
 msgid "API key available"
 msgstr "API-Schlüssel verfügbar"
 
-#: desktop/src/pages/Scan.tsx:186 desktop/src/pages/Scan.tsx:558
+#: desktop/src/pages/Scan.tsx:290 desktop/src/pages/Scan.tsx:681
 msgid "Scan with VirusTotal"
 msgstr "Mit VirusTotal scannen"
 
-#: desktop/src/pages/Scan.tsx:188 desktop/src/pages/SettingsPreferences.tsx:393
+#: desktop/src/pages/Scan.tsx:292 desktop/src/pages/SettingsPreferences.tsx:398
 msgid "API Key"
 msgstr "API-Schlüssel"
 
-#: desktop/src/pages/Scan.tsx:189
+#: desktop/src/pages/Scan.tsx:293
 msgid "Save & Scan"
 msgstr "Speichern und scannen"
 
-#: desktop/src/pages/Scan.tsx:191
+#: desktop/src/pages/Scan.tsx:295
 msgid "Upload file manually"
 msgstr "Datei manuell hochladen"
 
-#: desktop/src/pages/Scan.tsx:223
+#: desktop/src/pages/Scan.tsx:327
+msgid ""
+"No VirusTotal API key is configured. The VirusTotal website was opened for a "
+"manual upload."
+msgstr ""
+"Kein VirusTotal-API-Schlüssel eingerichtet. Die VirusTotal-Website wurde für "
+"einen manuellen Upload geöffnet."
+
+#: desktop/src/pages/Scan.tsx:332
+msgid ""
+"No VirusTotal API key is configured. Add one in Preferences to scan files "
+"with VirusTotal."
+msgstr ""
+"Kein VirusTotal-API-Schlüssel eingerichtet. Fügen Sie in den Einstellungen "
+"einen hinzu, um Dateien mit VirusTotal zu prüfen."
+
+#: desktop/src/pages/Scan.tsx:346
 msgid "Unable to load scan profiles"
 msgstr "Scan-Profile konnten nicht geladen werden"
 
-#: desktop/src/pages/Scan.tsx:230
+#: desktop/src/pages/Scan.tsx:353
 msgid "Unable to check scanner status"
 msgstr "Scannerstatus kann nicht geprüft werden"
 
-#: desktop/src/pages/Scan.tsx:260 desktop/src/pages/Scan.tsx:341
+#: desktop/src/pages/Scan.tsx:383 desktop/src/pages/Scan.tsx:464
 msgid "Please select a file or folder to scan"
 msgstr "Wählen Sie zuerst eine Datei oder einen Ordner aus"
 
-#: desktop/src/pages/Scan.tsx:274
+#: desktop/src/pages/Scan.tsx:397
 msgid "Starting scan…"
 msgstr "Scan wird gestartet …"
 
-#: desktop/src/pages/Scan.tsx:341
+#: desktop/src/pages/Scan.tsx:464
 msgid "Quick Scan profile has no valid targets"
 msgstr "Das Schnellscan-Profil enthält keine gültigen Ziele."
 
 #. Translators: The em dash separates the two clauses; use your language's usual dash and spacing.
-#: desktop/src/pages/Scan.tsx:355 desktop/src/pages/Scan.tsx:458
-#: desktop/src/pages/Scan.tsx:509
+#: desktop/src/pages/Scan.tsx:478 desktop/src/pages/Scan.tsx:581
+#: desktop/src/pages/Scan.tsx:632
 msgid "Scan in progress — wait for it to finish before adding targets"
 msgstr ""
 "Ein Scan läuft – warten Sie auf seinen Abschluss, bevor Sie Ziele hinzufügen"
 
-#: desktop/src/pages/Scan.tsx:375
+#: desktop/src/pages/Scan.tsx:498
 msgid "VirusTotal scans one file at a time; {count} selection was ignored."
 msgid_plural ""
 "VirusTotal scans one file at a time; {count} selections were ignored."
-msgstr[0] ""
-"VirusTotal scannt jeweils eine Datei; {count} Auswahl wurde ignoriert."
+msgstr[0] "VirusTotal scannt jeweils eine Datei; {count} Auswahl wurde ignoriert."
 msgstr[1] ""
 "VirusTotal scannt jeweils eine Datei; {count} Auswahlen wurden ignoriert."
 
-#: desktop/src/pages/Scan.tsx:390 desktop/src/pages/Scan.tsx:518
+#: desktop/src/pages/Scan.tsx:513 desktop/src/pages/Scan.tsx:641
 msgid "Only local files and folders can be scanned"
 msgstr "Nur lokale Dateien und Ordner können gescannt werden"
 
-#: desktop/src/pages/Scan.tsx:467
+#: desktop/src/pages/Scan.tsx:590
 msgid "Unable to choose scan targets"
 msgstr "Scan-Ziele konnten nicht ausgewählt werden"
 
-#: desktop/src/pages/Scan.tsx:474
+#: desktop/src/pages/Scan.tsx:597
 msgid "Cancelling scan…"
 msgstr "Scan wird abgebrochen …"
 
-#: desktop/src/pages/Scan.tsx:476
+#: desktop/src/pages/Scan.tsx:599
 msgid "Unable to cancel scan"
 msgstr "Scan kann nicht abgebrochen werden"
 
-#: desktop/src/pages/Scan.tsx:492
+#: desktop/src/pages/Scan.tsx:615
 msgid "Running EICAR test…"
 msgstr "EICAR-Test wird ausgeführt …"
 
-#: desktop/src/pages/Scan.tsx:533 desktop/src/pages/Scan.tsx:560
+#: desktop/src/pages/Scan.tsx:656 desktop/src/pages/Scan.tsx:683
 msgid "Details"
 msgstr "Details"
 
-#: desktop/src/pages/Scan.tsx:536
+#: desktop/src/pages/Scan.tsx:659
 msgid "Backend"
 msgstr "Backend"
 
-#: desktop/src/pages/Scan.tsx:537
+#: desktop/src/pages/Scan.tsx:660
 msgid "Manage Profiles"
 msgstr "Profile verwalten"
 
-#: desktop/src/pages/Scan.tsx:542
+#: desktop/src/pages/Scan.tsx:665
 msgid "Profile"
 msgstr "Profil"
 
-#: desktop/src/pages/Scan.tsx:548
+#: desktop/src/pages/Scan.tsx:671
 msgid "No Profile (Manual)"
 msgstr "Kein Profil (manuell)"
 
-#: desktop/src/pages/Scan.tsx:552
+#: desktop/src/pages/Scan.tsx:675
 msgid "Drop local files or folders here, or add them below."
 msgstr "Lokale Dateien oder Ordner hier ablegen oder unten hinzufügen."
 
-#: desktop/src/pages/Scan.tsx:558
+#: desktop/src/pages/Scan.tsx:681
 msgid "Start Scan"
 msgstr "Scan starten"
 
-#: desktop/src/pages/Scan.tsx:558
+#: desktop/src/pages/Scan.tsx:681
 msgid "Run EICAR Test"
 msgstr "EICAR-Test ausführen"
 
-#: desktop/src/pages/Scan.tsx:558
+#: desktop/src/pages/Scan.tsx:681
 msgid "Select one file before using VirusTotal"
 msgstr "Wählen Sie eine Datei aus, bevor Sie VirusTotal verwenden"
 
-#: desktop/src/pages/Scan.tsx:560 desktop/src/pages/ScanOverview.tsx:77
+#: desktop/src/pages/Scan.tsx:683 desktop/src/pages/ScanOverview.tsx:77
 msgid "Latest scan"
 msgstr "Letzter Scan"
 
-#: desktop/src/pages/Scan.tsx:560 desktop/src/pages/ScanOverview.tsx:80
+#: desktop/src/pages/Scan.tsx:683 desktop/src/pages/ScanOverview.tsx:80
 msgid "View Results"
 msgstr "Ergebnisse anzeigen"
 
-#: desktop/src/pages/Scan.tsx:562
+#: desktop/src/pages/Scan.tsx:685
 msgid "Virus database is not available"
 msgstr "Virendatenbank ist nicht verfügbar"
 
-#: desktop/src/pages/Scan.tsx:562 desktop/src/pages/ScanOverview.tsx:67
+#: desktop/src/pages/Scan.tsx:685 desktop/src/pages/ScanOverview.tsx:67
 msgid "Update the database before starting a scan."
 msgstr "Aktualisieren Sie die Datenbank, bevor Sie einen Scan starten."
 
-#: desktop/src/pages/Scan.tsx:562
+#: desktop/src/pages/Scan.tsx:685
 msgid "Open Database Updates"
 msgstr "Datenbankaktualisierungen öffnen"
 
@@ -6045,82 +6128,82 @@ msgstr "/Pfad/zum/Ausschluss oder *.tmp"
 msgid "Remove {pattern}"
 msgstr "{pattern} entfernen"
 
-#: desktop/src/pages/SettingsPreferences.tsx:368
+#: desktop/src/pages/SettingsPreferences.tsx:372
 msgid "General"
 msgstr "Allgemein"
 
-#: desktop/src/pages/SettingsPreferences.tsx:368
+#: desktop/src/pages/SettingsPreferences.tsx:372
 msgid "Automatically scan storage devices when they are connected."
 msgstr "Speichermedien beim Anschließen automatisch scannen."
 
-#: desktop/src/pages/SettingsPreferences.tsx:368
+#: desktop/src/pages/SettingsPreferences.tsx:372
 msgid "Enable Device Auto-Scan"
 msgstr "Automatischen Gerätescan aktivieren"
 
-#: desktop/src/pages/SettingsPreferences.tsx:368
+#: desktop/src/pages/SettingsPreferences.tsx:372
 msgid "Device Types"
 msgstr "Gerätetypen"
 
-#: desktop/src/pages/SettingsPreferences.tsx:368
+#: desktop/src/pages/SettingsPreferences.tsx:372
 msgid "Select which kinds of mounted devices may be scanned."
 msgstr "Auswählen, welche Arten eingebundener Geräte gescannt werden dürfen."
 
-#: desktop/src/pages/SettingsPreferences.tsx:368
+#: desktop/src/pages/SettingsPreferences.tsx:372
 msgid "Options"
 msgstr "Optionen"
 
-#: desktop/src/pages/SettingsPreferences.tsx:368
+#: desktop/src/pages/SettingsPreferences.tsx:372
 msgid "Max Device Size (GB)"
 msgstr "Maximale Gerätegröße (GB)"
 
-#: desktop/src/pages/SettingsPreferences.tsx:368
+#: desktop/src/pages/SettingsPreferences.tsx:372
 msgid "0 means no size limit; devices larger than 10,000 GB are not accepted."
 msgstr ""
 "0 bedeutet keine Größenbeschränkung; Geräte größer als 10.000 GB werden "
 "nicht akzeptiert."
 
-#: desktop/src/pages/SettingsPreferences.tsx:368
+#: desktop/src/pages/SettingsPreferences.tsx:372
 msgid "Scan Delay (seconds)"
 msgstr "Scan-Verzögerung (Sekunden)"
 
 #. Translators: The en dash marks the inclusive 0–60-second delay range; use your language's usual range typography.
-#: desktop/src/pages/SettingsPreferences.tsx:368
+#: desktop/src/pages/SettingsPreferences.tsx:372
 msgid "Wait after mounting before scanning (0–60 seconds)."
 msgstr "Nach dem Einbinden vor dem Scan warten (0–60 Sekunden)."
 
-#: desktop/src/pages/SettingsPreferences.tsx:371
+#: desktop/src/pages/SettingsPreferences.tsx:375
 msgid "Auto-Quarantine Threats"
 msgstr "Bedrohungen automatisch in Quarantäne verschieben"
 
-#: desktop/src/pages/SettingsPreferences.tsx:371
+#: desktop/src/pages/SettingsPreferences.tsx:375
 msgid "Notifications"
 msgstr "Benachrichtigungen"
 
-#: desktop/src/pages/SettingsPreferences.tsx:371
+#: desktop/src/pages/SettingsPreferences.tsx:375
 msgid "Show desktop notifications for device scan events."
 msgstr "Desktop-Benachrichtigungen für Gerätescan-Ereignisse anzeigen."
 
-#: desktop/src/pages/SettingsPreferences.tsx:371
+#: desktop/src/pages/SettingsPreferences.tsx:375
 msgid "Desktop notifications are globally disabled in Behavior."
 msgstr "Desktop-Benachrichtigungen sind unter „Verhalten“ global deaktiviert."
 
-#: desktop/src/pages/SettingsPreferences.tsx:384
+#: desktop/src/pages/SettingsPreferences.tsx:388
 msgid "VirusTotal API keys must be exactly 64 hexadecimal characters"
 msgstr "API-Schlüssel muss genau 64 hexadezimale Zeichen enthalten"
 
-#: desktop/src/pages/SettingsPreferences.tsx:386
+#: desktop/src/pages/SettingsPreferences.tsx:390
 msgid "Unable to save the API key"
 msgstr "API-Schlüssel konnte nicht gespeichert werden"
 
-#: desktop/src/pages/SettingsPreferences.tsx:390
+#: desktop/src/pages/SettingsPreferences.tsx:394
 msgid "API key deleted"
 msgstr "API-Schlüssel gelöscht"
 
-#: desktop/src/pages/SettingsPreferences.tsx:390
+#: desktop/src/pages/SettingsPreferences.tsx:394
 msgid "Unable to delete the API key"
 msgstr "API-Schlüssel konnte nicht gelöscht werden"
 
-#: desktop/src/pages/SettingsPreferences.tsx:393
+#: desktop/src/pages/SettingsPreferences.tsx:398
 msgid ""
 "Keys are stored in the operating system keyring or the explicitly enabled "
 "compatibility fallback; they are never returned to the interface."
@@ -6129,63 +6212,88 @@ msgstr ""
 "aktivierten Kompatibilitäts-Fallback gespeichert; sie werden niemals an die "
 "Oberfläche zurückgegeben."
 
-#: desktop/src/pages/SettingsPreferences.tsx:393
+#: desktop/src/pages/SettingsPreferences.tsx:398
 msgid "Configured ({masked}) using {backend}"
 msgstr "Konfiguriert ({masked}) über {backend}"
 
-#: desktop/src/pages/SettingsPreferences.tsx:393
+#: desktop/src/pages/SettingsPreferences.tsx:398
 msgid "masked"
 msgstr "maskiert"
 
-#: desktop/src/pages/SettingsPreferences.tsx:393
+#: desktop/src/pages/SettingsPreferences.tsx:398
 msgid "Keyring is locked"
 msgstr "Schlüsselbund ist gesperrt"
 
-#: desktop/src/pages/SettingsPreferences.tsx:393
+#: desktop/src/pages/SettingsPreferences.tsx:398
 msgid "Keyring unavailable"
 msgstr "Schlüsselbund nicht verfügbar"
 
-#: desktop/src/pages/SettingsPreferences.tsx:393
+#: desktop/src/pages/SettingsPreferences.tsx:398
 msgid "Not configured"
 msgstr "Nicht konfiguriert"
 
-#: desktop/src/pages/SettingsPreferences.tsx:393
+#: desktop/src/pages/SettingsPreferences.tsx:398
 msgid "Exactly 64 hexadecimal characters."
 msgstr "Genau 64 hexadezimale Zeichen."
 
-#: desktop/src/pages/SettingsPreferences.tsx:393
+#: desktop/src/pages/SettingsPreferences.tsx:398
 msgid "Save Key"
 msgstr "Schlüssel speichern"
 
-#: desktop/src/pages/SettingsPreferences.tsx:393
+#: desktop/src/pages/SettingsPreferences.tsx:398
 msgid "Get a free API key"
 msgstr "Kostenlosen API-Schlüssel erhalten"
 
-#: desktop/src/pages/SettingsPreferences.tsx:393
+#: desktop/src/pages/SettingsPreferences.tsx:398
 msgid "Delete Key"
 msgstr "Schlüssel löschen"
 
-#: desktop/src/pages/SettingsPreferences.tsx:393
+#: desktop/src/pages/SettingsPreferences.tsx:398
 msgid "When API key is missing"
 msgstr "Wenn API-Schlüssel fehlt"
 
-#: desktop/src/pages/SettingsPreferences.tsx:393
+#: desktop/src/pages/SettingsPreferences.tsx:398
 msgid "Always ask"
 msgstr "Immer fragen"
 
-#: desktop/src/pages/SettingsPreferences.tsx:393
+#: desktop/src/pages/SettingsPreferences.tsx:398
 msgid "Open VirusTotal website"
 msgstr "VirusTotal-Website öffnen"
 
-#: desktop/src/pages/SettingsPreferences.tsx:393
+#: desktop/src/pages/SettingsPreferences.tsx:398
 msgid "Show notification only"
 msgstr "Nur Benachrichtigung anzeigen"
 
-#: desktop/src/pages/SettingsPreferences.tsx:393
+#: desktop/src/pages/SettingsPreferences.tsx:398
+msgid "Request Limits"
+msgstr "Anfragelimits"
+
+#: desktop/src/pages/SettingsPreferences.tsx:398
+msgid ""
+"The defaults match the free tier. Raise them if your API key allows more "
+"requests; 0 turns a limit off and leaves throttling to VirusTotal."
+msgstr ""
+"Die Standardwerte entsprechen dem kostenlosen Tarif. Erhöhen Sie sie, wenn "
+"Ihr API-Schlüssel mehr Anfragen erlaubt; 0 schaltet ein Limit ab und "
+"überlässt die Drosselung VirusTotal."
+
+#: desktop/src/pages/SettingsPreferences.tsx:398
+msgid "Requests per Minute"
+msgstr "Anfragen pro Minute"
+
+#: desktop/src/pages/SettingsPreferences.tsx:398
+msgid "Requests per Day"
+msgstr "Anfragen pro Tag"
+
+#: desktop/src/pages/SettingsPreferences.tsx:398
+msgid "Counted across restarts."
+msgstr "Wird über Neustarts hinweg gezählt."
+
+#: desktop/src/pages/SettingsPreferences.tsx:398
 msgid "Information"
 msgstr "Informationen"
 
-#: desktop/src/pages/SettingsPreferences.tsx:393
+#: desktop/src/pages/SettingsPreferences.tsx:398
 msgid ""
 "Free tier: 4 requests per minute, 500 per day. Files up to 650 MB can be "
 "scanned."
@@ -6193,11 +6301,11 @@ msgstr ""
 "Kostenloser Tarif: 4 Anfragen pro Minute, 500 pro Tag. Dateien bis 650 MB "
 "können gescannt werden."
 
-#: desktop/src/pages/SettingsPreferences.tsx:393
+#: desktop/src/pages/SettingsPreferences.tsx:398
 msgid "Delete VirusTotal API key"
 msgstr "VirusTotal-API-Schlüssel löschen"
 
-#: desktop/src/pages/SettingsPreferences.tsx:393
+#: desktop/src/pages/SettingsPreferences.tsx:398
 msgid ""
 "This removes the key from secure storage. You will need to enter it again to "
 "use VirusTotal scanning."
@@ -6205,192 +6313,192 @@ msgstr ""
 "Dadurch wird der Schlüssel aus dem sicheren Speicher entfernt. Für "
 "VirusTotal-Scans müssen Sie ihn erneut eingeben."
 
-#: desktop/src/pages/SettingsPreferences.tsx:401
+#: desktop/src/pages/SettingsPreferences.tsx:406
 msgid "{count} file"
 msgid_plural "{count} files"
 msgstr[0] "{count} Datei"
 msgstr[1] "{count} Dateien"
 
-#: desktop/src/pages/SettingsPreferences.tsx:408
+#: desktop/src/pages/SettingsPreferences.tsx:413
 msgid "Unable to read debug logs: {error}"
 msgstr "Debug-Protokolle konnten nicht gelesen werden: {error}"
 
-#: desktop/src/pages/SettingsPreferences.tsx:416
+#: desktop/src/pages/SettingsPreferences.tsx:421
 msgid "Unable to read system information: {error}"
 msgstr "Systeminformationen konnten nicht gelesen werden: {error}"
 
-#: desktop/src/pages/SettingsPreferences.tsx:423
+#: desktop/src/pages/SettingsPreferences.tsx:428
 msgid "ZIP archives"
 msgstr "ZIP-Archive"
 
-#: desktop/src/pages/SettingsPreferences.tsx:424
+#: desktop/src/pages/SettingsPreferences.tsx:429
 msgid "All files"
 msgstr "Alle Dateien"
 
-#: desktop/src/pages/SettingsPreferences.tsx:426
+#: desktop/src/pages/SettingsPreferences.tsx:431
 msgid "Logs exported successfully"
 msgstr "Protokolle erfolgreich exportiert"
 
-#: desktop/src/pages/SettingsPreferences.tsx:428
+#: desktop/src/pages/SettingsPreferences.tsx:433
 msgid "Unable to export logs: {error}"
 msgstr "Protokolle konnten nicht exportiert werden: {error}"
 
-#: desktop/src/pages/SettingsPreferences.tsx:440
+#: desktop/src/pages/SettingsPreferences.tsx:445
 msgid "{count} log file cleared"
 msgid_plural "{count} log files cleared"
 msgstr[0] "{count} Protokolldatei gelöscht"
 msgstr[1] "{count} Protokolldateien gelöscht"
 
-#: desktop/src/pages/SettingsPreferences.tsx:443
+#: desktop/src/pages/SettingsPreferences.tsx:448
 msgid "Unable to clear logs: {error}"
 msgstr "Protokolle konnten nicht gelöscht werden: {error}"
 
-#: desktop/src/pages/SettingsPreferences.tsx:450
+#: desktop/src/pages/SettingsPreferences.tsx:455
 msgid "ClamUI System Information"
 msgstr "ClamUI-Systeminformationen"
 
-#: desktop/src/pages/SettingsPreferences.tsx:452
+#: desktop/src/pages/SettingsPreferences.tsx:457
 msgid "Installation Type: {value}"
 msgstr "Installationstyp: {value}"
 
-#: desktop/src/pages/SettingsPreferences.tsx:453
+#: desktop/src/pages/SettingsPreferences.tsx:458
 msgid "Distribution: {value}"
 msgstr "Distribution: {value}"
 
-#: desktop/src/pages/SettingsPreferences.tsx:454
+#: desktop/src/pages/SettingsPreferences.tsx:459
 msgid "Desktop Environment: {value}"
 msgstr "Desktop-Umgebung: {value}"
 
-#: desktop/src/pages/SettingsPreferences.tsx:455
+#: desktop/src/pages/SettingsPreferences.tsx:460
 msgid "Rust Runtime: {value}"
 msgstr "Rust-Laufzeit: {value}"
 
-#: desktop/src/pages/SettingsPreferences.tsx:456
+#: desktop/src/pages/SettingsPreferences.tsx:461
 msgid "Tauri Runtime: {value}"
 msgstr "Tauri-Laufzeit: {value}"
 
-#: desktop/src/pages/SettingsPreferences.tsx:457
+#: desktop/src/pages/SettingsPreferences.tsx:462
 msgid "Platform: {value}"
 msgstr "Plattform: {value}"
 
-#: desktop/src/pages/SettingsPreferences.tsx:458
+#: desktop/src/pages/SettingsPreferences.tsx:463
 msgid "Architecture: {value}"
 msgstr "Architektur: {value}"
 
-#: desktop/src/pages/SettingsPreferences.tsx:459
+#: desktop/src/pages/SettingsPreferences.tsx:464
 msgid "Version: {value}"
 msgstr "Version: {value}"
 
-#: desktop/src/pages/SettingsPreferences.tsx:463
+#: desktop/src/pages/SettingsPreferences.tsx:468
 msgid "System information copied to clipboard"
 msgstr "Systeminformationen in die Zwischenablage kopiert"
 
-#: desktop/src/pages/SettingsPreferences.tsx:465
+#: desktop/src/pages/SettingsPreferences.tsx:470
 msgid "Unable to copy system information: {error}"
 msgstr "Systeminformationen konnten nicht kopiert werden: {error}"
 
-#: desktop/src/pages/SettingsPreferences.tsx:470
+#: desktop/src/pages/SettingsPreferences.tsx:475
 msgid "Logging Settings"
 msgstr "Protokolleinstellungen"
 
-#: desktop/src/pages/SettingsPreferences.tsx:470
+#: desktop/src/pages/SettingsPreferences.tsx:475
 msgid "Higher levels produce more detailed logs and apply immediately."
 msgstr ""
 "Höhere Stufen erzeugen detailliertere Protokolle und werden sofort "
 "angewendet."
 
-#: desktop/src/pages/SettingsPreferences.tsx:471
+#: desktop/src/pages/SettingsPreferences.tsx:476
 msgid "Log Level"
 msgstr "Protokollstufe"
 
-#: desktop/src/pages/SettingsPreferences.tsx:472
+#: desktop/src/pages/SettingsPreferences.tsx:477
 msgid "Log File Location"
 msgstr "Speicherort der Protokolldatei"
 
-#: desktop/src/pages/SettingsPreferences.tsx:474
+#: desktop/src/pages/SettingsPreferences.tsx:479
 msgid "Log Management"
 msgstr "Protokollverwaltung"
 
-#: desktop/src/pages/SettingsPreferences.tsx:474
+#: desktop/src/pages/SettingsPreferences.tsx:479
 msgid ""
 "Export a ZIP archive for support or permanently clear the application logs."
 msgstr ""
 "ZIP-Archiv für den Support exportieren oder die Anwendungsprotokolle "
 "dauerhaft löschen."
 
-#: desktop/src/pages/SettingsPreferences.tsx:475
+#: desktop/src/pages/SettingsPreferences.tsx:480
 msgid "Current Log Size"
 msgstr "Aktuelle Protokollgröße"
 
-#: desktop/src/pages/SettingsPreferences.tsx:476
+#: desktop/src/pages/SettingsPreferences.tsx:481
 msgid "Export Logs"
 msgstr "Protokolle exportieren"
 
-#: desktop/src/pages/SettingsPreferences.tsx:476
+#: desktop/src/pages/SettingsPreferences.tsx:481
 msgid "Save all sanitized debug logs to a ZIP archive."
 msgstr "Alle bereinigten Debug-Protokolle in einem ZIP-Archiv speichern."
 
-#: desktop/src/pages/SettingsPreferences.tsx:477
+#: desktop/src/pages/SettingsPreferences.tsx:482
 msgid "Clear Logs"
 msgstr "Protokolle löschen"
 
-#: desktop/src/pages/SettingsPreferences.tsx:477
+#: desktop/src/pages/SettingsPreferences.tsx:482
 msgid "This permanently deletes all debug log files."
 msgstr "Dadurch werden alle Debug-Protokolldateien dauerhaft gelöscht."
 
-#: desktop/src/pages/SettingsPreferences.tsx:477
+#: desktop/src/pages/SettingsPreferences.tsx:482
 msgid "Clear"
 msgstr "Löschen"
 
-#: desktop/src/pages/SettingsPreferences.tsx:479
+#: desktop/src/pages/SettingsPreferences.tsx:484
 msgid "System Information"
 msgstr "Systeminformationen"
 
-#: desktop/src/pages/SettingsPreferences.tsx:479
+#: desktop/src/pages/SettingsPreferences.tsx:484
 msgid "Useful for troubleshooting and bug reports."
 msgstr "Nützlich für Fehlerbehebung und Fehlerberichte."
 
-#: desktop/src/pages/SettingsPreferences.tsx:480
+#: desktop/src/pages/SettingsPreferences.tsx:485
 msgid "Installation Type"
 msgstr "Installationstyp"
 
-#: desktop/src/pages/SettingsPreferences.tsx:480
+#: desktop/src/pages/SettingsPreferences.tsx:485
 msgid "Distribution"
 msgstr "Distribution"
 
-#: desktop/src/pages/SettingsPreferences.tsx:480
+#: desktop/src/pages/SettingsPreferences.tsx:485
 msgid "Desktop Environment"
 msgstr "Desktop-Umgebung"
 
-#: desktop/src/pages/SettingsPreferences.tsx:480
+#: desktop/src/pages/SettingsPreferences.tsx:485
 msgid "Rust Runtime"
 msgstr "Rust-Laufzeit"
 
-#: desktop/src/pages/SettingsPreferences.tsx:480
+#: desktop/src/pages/SettingsPreferences.tsx:485
 msgid "Tauri Runtime"
 msgstr "Tauri-Laufzeit"
 
-#: desktop/src/pages/SettingsPreferences.tsx:480
+#: desktop/src/pages/SettingsPreferences.tsx:485
 msgid "Platform"
 msgstr "Plattform"
 
-#: desktop/src/pages/SettingsPreferences.tsx:480
+#: desktop/src/pages/SettingsPreferences.tsx:485
 msgid "Copy System Info"
 msgstr "Systeminformationen kopieren"
 
-#: desktop/src/pages/SettingsPreferences.tsx:480
+#: desktop/src/pages/SettingsPreferences.tsx:485
 msgid "Copy all system information to the clipboard."
 msgstr "Alle Systeminformationen in die Zwischenablage kopieren."
 
-#: desktop/src/pages/SettingsPreferences.tsx:480
+#: desktop/src/pages/SettingsPreferences.tsx:485
 msgid "Loading system information…"
 msgstr "Systeminformationen werden geladen …"
 
-#: desktop/src/pages/SettingsPreferences.tsx:482
+#: desktop/src/pages/SettingsPreferences.tsx:487
 msgid "Clear logs"
 msgstr "Protokolle löschen"
 
-#: desktop/src/pages/SettingsPreferences.tsx:482
+#: desktop/src/pages/SettingsPreferences.tsx:487
 msgid ""
 "This permanently deletes {count} log file totaling {size}. This action "
 "cannot be undone."
@@ -6404,7 +6512,7 @@ msgstr[1] ""
 "Dadurch werden {count} Protokolldateien mit insgesamt {size} dauerhaft "
 "gelöscht. Diese Aktion kann nicht rückgängig gemacht werden."
 
-#: desktop/src/pages/SettingsPreferences.tsx:482
+#: desktop/src/pages/SettingsPreferences.tsx:487
 msgid "Delete Logs"
 msgstr "Protokolle löschen"
 
@@ -6694,97 +6802,26 @@ msgstr ""
 msgid "Could not restart ClamUI: {error}"
 msgstr "ClamUI konnte nicht neu gestartet werden: {error}"
 
-#~ msgid "Listening and bound"
-#~ msgstr "Lauschend und gebunden"
+#: desktop/src/virusTotal.ts:127
+msgid "Calculating file hash…"
+msgstr "Datei-Hash wird berechnet…"
 
-#~ msgid "Connection"
-#~ msgstr "Verbindung"
+#: desktop/src/virusTotal.ts:129
+msgid "Looking up the file on VirusTotal…"
+msgstr "Datei wird bei VirusTotal nachgeschlagen…"
 
-#~ msgid ""
-#~ "VirusTotal reports are unavailable for private, special, scoped, or "
-#~ "wildcard addresses."
-#~ msgstr ""
-#~ "VirusTotal-Berichte sind für private, besondere, mit Bereichskennung "
-#~ "versehene oder Platzhalteradressen nicht verfügbar."
+#: desktop/src/virusTotal.ts:131
+msgid "Waiting for the VirusTotal rate limit…"
+msgstr "Warten auf das VirusTotal-Anfragelimit…"
 
-#~ msgid "No remote address observed"
-#~ msgstr "Keine Remote-Adresse erkannt"
+#: desktop/src/virusTotal.ts:133
+msgid "Uploading the file to VirusTotal…"
+msgstr "Datei wird zu VirusTotal hochgeladen…"
 
-#~ msgid "No remote address is available to copy."
-#~ msgstr "Keine Remote-Adresse zum Kopieren verfügbar."
+#: desktop/src/virusTotal.ts:135
+msgid "Waiting for the VirusTotal analysis…"
+msgstr "Warten auf die VirusTotal-Analyse…"
 
-#~ msgid "Search address, port, process, or PID"
-#~ msgstr "Adresse, Port, Prozess oder PID durchsuchen"
-
-#~ msgid ""
-#~ "Process ownership depends on system permissions. Unavailable process "
-#~ "information does not mean that no process owns the socket."
-#~ msgstr ""
-#~ "Die Prozesszuordnung hängt von den Systemberechtigungen ab. Nicht "
-#~ "verfügbare Prozessinformationen bedeuten nicht, dass kein Prozess den "
-#~ "Socket besitzt."
-
-#~ msgid ""
-#~ "Selecting a file keeps the path in this pending proposal. Save & Apply "
-#~ "persists it only after the complete proposal is valid. Authorization is "
-#~ "requested only when you explicitly choose Authorize read."
-#~ msgstr ""
-#~ "Beim Auswählen einer Datei bleibt der Pfad in diesem ausstehenden "
-#~ "Vorschlag. „Speichern und anwenden“ übernimmt ihn erst, wenn der "
-#~ "vollständige Vorschlag gültig ist. Eine Autorisierung wird nur "
-#~ "angefordert, wenn Sie ausdrücklich „Lesen autorisieren“ auswählen."
-
-#~ msgid "Configuration file selection is pending Save & Apply."
-#~ msgstr ""
-#~ "Die Auswahl der Konfigurationsdatei steht bis zu „Speichern und anwenden“ "
-#~ "aus."
-
-#~ msgid "No changes to apply."
-#~ msgstr "Keine Änderungen zum Anwenden."
-
-#~ msgid "Configuration saved and applied."
-#~ msgstr "Konfiguration gespeichert und angewendet."
-
-#~ msgid "Saved groups"
-#~ msgstr "Gespeicherte Gruppen"
-
-#~ msgid ""
-#~ "Suggested adds three InterServer databases to this draft. Save & Apply is "
-#~ "still required."
-#~ msgstr ""
-#~ "Vorgeschlagen fügt diesem Entwurf drei InterServer-Datenbanken hinzu. "
-#~ "„Speichern und anwenden“ ist weiterhin erforderlich."
-
-#~ msgid "Save & Apply"
-#~ msgstr "Speichern und anwenden"
-
-#~ msgid "Apply Configuration"
-#~ msgstr "Konfiguration anwenden"
-
-#~ msgid ""
-#~ "All edited forms are captured at the moment you click Save & Apply. Every "
-#~ "configured file is validated before any write or authorization request."
-#~ msgstr ""
-#~ "Alle bearbeiteten Formulare werden beim Klicken auf „Speichern und "
-#~ "anwenden“ erfasst. Jede konfigurierte Datei wird vor jedem Schreib- oder "
-#~ "Autorisierungsaufruf geprüft."
-
-#~ msgid ""
-#~ "Scanner and On-Access changes share one clamd.conf proposal; neither form "
-#~ "can overwrite the other's detached changes."
-#~ msgstr ""
-#~ "Scanner- und On-Access-Änderungen teilen sich einen clamd.conf-Vorschlag; "
-#~ "keines der Formulare kann die getrennten Änderungen des anderen "
-#~ "überschreiben."
-
-#~ msgid "Portmaster"
-#~ msgstr "Portmaster"
-
-#~ msgid "Portmaster — not detected (optional)"
-#~ msgstr "Portmaster – nicht erkannt (optional)"
-
-#~ msgid "Portmaster — could not probe"
-#~ msgstr "Portmaster – Prüfung nicht möglich"
-
-#~ msgid "Estimated file count exceeded"
-#~ msgstr "Geschätzte Dateianzahl überschritten"
+#: desktop/src/virusTotal.ts:137
+msgid "Starting VirusTotal scan…"
+msgstr "VirusTotal-Scan wird gestartet…"

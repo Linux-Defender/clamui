@@ -6,12 +6,18 @@
 
 A modern Linux desktop interface for ClamAV, built with Rust, Tauri, and a React frontend.
 
-[Website](https://clamui.com) · [Documentation](https://clamui.com/docs/) · [Issues](https://github.com/linx-systems/clamui/issues) · [Security](SECURITY.md)
+[Website](https://clamui.com) · [Documentation](https://clamui.com/docs/) · [Blog](https://clamui.com/blog/) · [Issues](https://github.com/linx-systems/clamui/issues) · [Security](SECURITY.md)
 
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/linx-systems/clamui/badge)](https://scorecard.dev/viewer/?uri=github.com/linx-systems/clamui)
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/17243/badge)](https://www.bestpractices.dev/projects/17243)
+[![Translation status](https://hosted.weblate.org/widget/clamui/svg-badge.svg)](https://hosted.weblate.org/engage/clamui/)
 
 [![Flathub](https://flathub.org/api/badge?locale=en)](https://flathub.org/en/apps/io.github.linx_systems.ClamUI)
+
+[![Flathub version](https://img.shields.io/flathub/v/io.github.linx_systems.ClamUI)](https://flathub.org/en/apps/io.github.linx_systems.ClamUI)
+[![Flathub installs](https://img.shields.io/flathub/downloads/io.github.linx_systems.ClamUI?label=Flathub%20installs)](https://flathub.org/en/apps/io.github.linx_systems.ClamUI)
+
+<img src="screenshots/main_view.png" alt="ClamUI dashboard showing the scanner status, last scan time, files scanned, threats found and the latest scan result" width="720">
 
 </div>
 
@@ -22,6 +28,7 @@ ClamUI uses **host** ClamAV in every package format, so install that first:
 ```bash
 sudo apt install clamav clamav-freshclam      # Debian / Ubuntu
 sudo dnf install clamav clamav-freshclam      # Fedora
+sudo pacman -S clamav                         # Arch Linux
 ```
 
 Then pick a package:
@@ -32,6 +39,7 @@ Then pick a package:
 | Debian, Ubuntu, Mint, Pop!_OS | `.deb` app + helper pair from the [latest release](https://github.com/linx-systems/clamui/releases/latest) |
 | Any distro | `ClamUI-<version>-x86_64.AppImage` from the [latest release](https://github.com/linx-systems/clamui/releases/latest) |
 | Fedora | Flathub or AppImage, plus the helper RPM |
+| Arch Linux | `sudo pacman -S clamui` from the official [extra repository](https://archlinux.org/packages/extra/x86_64/clamui/) |
 
 ```bash
 flatpak install --user flathub io.github.linx_systems.ClamUI
@@ -48,7 +56,7 @@ Verify downloads with the [package-signing guide](https://clamui.com/docs/contri
 
 ## Community
 
-Questions, ideas, or just want to chat? Join the [Linx Systems Discord](https://discord.gg/TT4zvgksZC). Bugs and feature requests still go to [GitHub Issues](https://github.com/linx-systems/clamui/issues).
+Questions, ideas, or just want to chat? Join the [Linx Systems Discord](https://discord.gg/TT4zvgksZC). Bugs and feature requests still go to [GitHub Issues](https://github.com/linx-systems/clamui/issues). To translate ClamUI into your language, join the project on [Weblate](https://hosted.weblate.org/engage/clamui/).
 
 ## License
 
