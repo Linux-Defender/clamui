@@ -27,10 +27,16 @@ fn main() {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("manifest directory"));
     let po_dir = manifest_dir.join("../../po");
     let linguas = po_dir.join("LINGUAS");
+    let drafts = po_dir.join("DRAFT_LINGUAS");
     println!("cargo:rerun-if-changed={}", linguas.display());
+    println!("cargo:rerun-if-changed={}", drafts.display());
     println!("cargo:rerun-if-changed=src/historical_summary.rs");
 
-    let codes = catalog_codes(&fs::read_to_string(&linguas).expect("read po/LINGUAS"));
+    let drafts = draft_codes(&fs::read_to_string(&drafts).unwrap_or_default());
+    let codes: Vec<String> = catalog_codes(&fs::read_to_string(&linguas).expect("read po/LINGUAS"))
+        .into_iter()
+        .filter(|code| !drafts.contains(code))
+        .collect();
 
     let mut generated = String::from("static HISTORICAL_SUMMARY_TEMPLATES: &[CatalogEntry] = &[\n");
     for (key, forms) in historical_summary::TEMPLATES {
@@ -274,15 +280,51 @@ fn rust_string(value: &str) -> String {
     format!("{value:?}")
 }
 
+/// One language code per line, `#` starts a comment. Only ASCII whitespace is
+/// trimmed and anything but a single code such as `de`, `pt_BR` or `sr@latin`
+/// is rejected, the same format scripts/check-translations.sh and
+/// debian/build-deb.sh accept: `e t` is never read as `et`.
+fn manifest_codes<'a>(name: &'a str, manifest: &'a str) -> impl Iterator<Item = &'a str> + 'a {
+    manifest
+        .lines()
+        .map(|line| {
+            line.split('#')
+                .next()
+                .unwrap_or_default()
+                .trim_matches(|c| matches!(c, ' ' | '\t' | '\n' | '\x0B' | '\x0C' | '\r'))
+        })
+        .filter(|code| !code.is_empty())
+        .inspect(move |code| {
+            if !is_language_code(code) {
+                panic!("{name}: not a language code: {code:?}");
+            }
+        })
+}
+
+/// `ll`, `ll_RR` or `ll_RR@variant`: two or three ASCII letters, then optional
+/// ASCII alphanumeric region and variant parts.
+fn is_language_code(code: &str) -> bool {
+    let part =
+        |value: &str| !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_alphanumeric());
+    let (base, variant) = match code.split_once('@') {
+        Some((base, variant)) => (base, Some(variant)),
+        None => (code, None),
+    };
+    let (language, region) = match base.split_once('_') {
+        Some((language, region)) => (language, Some(region)),
+        None => (base, None),
+    };
+    (2..=3).contains(&language.len())
+        && language.bytes().all(|byte| byte.is_ascii_alphabetic())
+        && region.is_none_or(part)
+        && variant.is_none_or(part)
+}
+
 /// English is the source language: `po/en.po` always ships, while `po/LINGUAS`
 /// lists only translations, as Weblate's LINGUAS add-on maintains it.
 fn catalog_codes(linguas: &str) -> Vec<String> {
     let mut codes = vec![SOURCE_LANGUAGE.to_owned()];
-    for code in linguas
-        .lines()
-        .map(|line| line.split('#').next().unwrap_or_default().trim())
-        .filter(|code| !code.is_empty())
-    {
+    for code in manifest_codes("po/LINGUAS", linguas) {
         if code == SOURCE_LANGUAGE {
             panic!("po/LINGUAS must not list the source language {SOURCE_LANGUAGE}");
         }
@@ -295,6 +337,19 @@ fn catalog_codes(linguas: &str) -> Vec<String> {
     codes
 }
 
+/// Languages Weblate already tracks in `po/LINGUAS` that do not ship until
+/// their catalog is complete.
+fn draft_codes(drafts: &str) -> Vec<String> {
+    manifest_codes("po/DRAFT_LINGUAS", drafts)
+        .map(|code| {
+            if code == SOURCE_LANGUAGE {
+                panic!("po/DRAFT_LINGUAS must not list the source language {SOURCE_LANGUAGE}");
+            }
+            code.to_owned()
+        })
+        .collect()
+}
+
 const SOURCE_LANGUAGE: &str = "en";
 
 fn language_name(code: &str) -> &'static str {
@@ -302,6 +357,7 @@ fn language_name(code: &str) -> &'static str {
         "de" => "Deutsch",
         "en" => "English",
         "es" => "Español",
+        "et" => "Eesti",
         "fr" => "Français",
         "hu" => "Magyar",
         "it" => "Italiano",

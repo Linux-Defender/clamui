@@ -43,11 +43,11 @@ cargo test --workspace --locked
 cargo fmt --check --all
 ( cd desktop && bun install --frozen-lockfile )
 bun run --cwd desktop check
+bun run --cwd desktop test
 bun run --cwd desktop build
 cargo clippy --workspace --all-targets --locked -- -D warnings
 bun run --cwd desktop tauri dev
 cargo run -p clamui-core --bin clamui-cli -- help
-
 ```
 
 `cargo clippy` compiles the production Tauri crate, whose `generate_context!` embeds `desktop/dist`; run the frozen frontend install and build first.
@@ -78,7 +78,7 @@ CI builds native artifacts on the Ubuntu 22.04-compatible baseline. A build on a
 
 - Configure workspace-root `[profile.release]` settings in `Cargo.toml` for size: `lto = true`, `codegen-units = 1`, `opt-level = "z"` (or `"s"` when measurements justify it), `panic = "abort"`, and `strip = true`. Check scan responsiveness and failure handling under the release profile.
 - Set `build.removeUnusedCommands = true` in the Tauri configuration. Use the system WebKitGTK WebView; do not bundle a browser runtime.
-- Keep Tauri, Rust dependencies, and frontend packages current through the repository's locked dependency workflows. Run `cargo audit` and `bun audit` when updating dependencies and address relevant advisories.
+- Keep Tauri, Rust dependencies, and frontend packages current through the repository's locked dependency workflows. When updating dependencies, run `cargo deny --locked check` and `bun audit` and address relevant advisories. The lockfiles in `fuzz/` and `website/` need the same care as the root ones. Keep advisory exceptions identical in `deny.toml` and `osv-scanner.toml` (OpenSSF Scorecard reads the latter), and remove one as soon as its crate leaves the lockfile.
 
 ## Runtime, data, and security rules
 
@@ -91,7 +91,7 @@ CI builds native artifacts on the Ubuntu 22.04-compatible baseline. A build on a
 
 Preserve all seven `clamui` CLI subcommands, their flags, output schemas, stream destinations, and exit behavior. `clamui --help` and every CLI route must stay headless; `clamui-scheduled-scan` and `clamui-apply-preferences` are native entry points with their established contracts.
 
-Reuse existing gettext message IDs and plural behavior from `po/`/`po/LINGUAS`; `po/en.po` is the source-language catalog and always ships; `po/LINGUAS` lists only the translations (`de`, `es`, `fr`, `hu`, `it`, `nb`, `pt_BR`, `vi`, `zh_CN`), because Weblate's LINGUAS add-on drops the source language. Never add `en` back to it. A new language code also needs its display name in `crates/clamui-core/build.rs` and its date format in `crates/clamui-core/src/i18n.rs`. All user-facing gettext calls need static literal arguments: choose conditional translated branches outside helpers, then interpolate after translation or plural selection. Use the existing plural API, never new `file(s)`-style pseudo-plurals. Write `—` (prose break), `–` (range), and `…` directly; do not use ASCII ` - ` or `--` as prose separators. For a literal containing a dash, range, quotation, markup, or quoted UI label/command/key/package/file literal, put a `// Translators:` comment immediately above that literal argument—not above a lone call opener. State whether a quoted UI label must match its label translation or whether a protected literal stays unchanged. See the published [translation guide](https://clamui.com/docs/contributing/translating/) for the detailed translator conventions. Do not add a Python runtime requirement to build or load catalogs.
+Reuse existing gettext message IDs and plural behavior from `po/`/`po/LINGUAS`; `po/en.po` is the source-language catalog and always ships; `po/LINGUAS` lists only the translations (`de`, `es`, `fr`, `hu`, `it`, `nb`, `pt_BR`, `vi`, `zh_CN`), because Weblate's LINGUAS add-on drops the source language. Never add `en` back to it. `po/DRAFT_LINGUAS` lists translations Weblate already tracks in `po/LINGUAS` that do not ship yet (currently `et`); remove a code there only once its catalog is complete. A new language code also needs its display name in `crates/clamui-core/build.rs` and its date format in `crates/clamui-core/src/i18n.rs`. All user-facing gettext calls need static literal arguments: choose conditional translated branches outside helpers, then interpolate after translation or plural selection. Use the existing plural API, never new `file(s)`-style pseudo-plurals. Write `—` (prose break), `–` (range), and `…` directly; do not use ASCII ` - ` or `--` as prose separators. For a literal containing a dash, range, quotation, markup, or quoted UI label/command/key/package/file literal, put a `// Translators:` comment immediately above that literal argument—not above a lone call opener. State whether a quoted UI label must match its label translation or whether a protected literal stays unchanged. See the published [translation guide](https://clamui.com/docs/contributing/translating/) for the detailed translator conventions. Do not add a Python runtime requirement to build or load catalogs.
 
 ## Visual design
 
@@ -107,7 +107,7 @@ The UI should look modern, calm, and consistent: a plain GNOME/libadwaita-style 
 
 ## Packaging and documentation
 
-Keep Flatpak builds for x86_64 and aarch64 on GNOME 51, the x86_64 AppImage, and architecture-specific Debian application and privileged-helper packages. Native Tauri packages require the system GTK 3 and WebKitGTK 4.1 runtime. Debian application and helper packages must have matching version and architecture. Use checked-in package scripts and manifests rather than copying packaging logic.
+Keep Flatpak builds for x86_64 and aarch64 on GNOME 51, x86_64 and aarch64 AppImages, and architecture-specific Debian application and privileged-helper packages. Native Tauri packages require the system GTK 3 and WebKitGTK 4.1 runtime. Debian application and helper packages must have matching version and architecture. Use checked-in package scripts and manifests rather than copying packaging logic.
 
 Published documentation lives in `website/src/content/docs/docs/`. Start with:
 
