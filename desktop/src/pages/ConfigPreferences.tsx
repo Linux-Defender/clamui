@@ -1,6 +1,6 @@
-import { forwardRef, type ReactNode, useCallback, useEffect, useId, useImperativeHandle, useMemo, useRef, useState } from "react";
+import { forwardRef, type ReactNode, useCallback, useEffect, useId, useImperativeHandle, useRef, useState } from "react";
 
-import { notify, openExternal, openPaths, request } from "../api";
+import { notify, openExternal, openPaths, request, errorMessage } from "../api";
 import { cloneValues, isConfigDirty, mergeAuthorizedConfig, type ConfigDocument, type ConfigValues, valuesEqual } from "../configAuthorize";
 import { freshclamStringValue } from "../configDraft";
 import { type ManualConfiguration, useConfigurationRecovery } from "../ConfigurationRecovery";
@@ -9,7 +9,8 @@ import { Icon } from "../Icon";
 import { _ } from "../i18n";
 import { addNewestFirst, moveEntry, parseListDraft } from "../pathList";
 import { NumberStepper } from "../NumberStepper";
-import { type ConfigProposal, isDocumentPending, partitionByElevation, pendingProposals } from "../savePlan";
+import { type ConfigProposal, contentProposals, isDocumentPending, partitionByElevation, pendingProposals } from "../savePlan";
+import { scannerSummary, type ScannerStatus } from "../scannerSummary";
 
 type ConfigKind = ConfigDocument["kind"];
 
@@ -20,6 +21,7 @@ type LoadResult = {
   needs_size_unit_migration?: boolean;
   readable?: boolean;
   error?: string;
+  managed_by?: string;
 };
 
 type DetectResult = {
@@ -27,18 +29,6 @@ type DetectResult = {
   exists?: boolean;
   readable?: boolean;
   error?: string;
-};
-
-type ScannerStatus = {
-  available: boolean;
-  backend: "daemon" | "clamscan" | "unavailable";
-  configured_backend: "auto" | "daemon" | "clamscan";
-  daemon_status: {
-    available: boolean;
-    connected: boolean;
-    clamdscan_available: boolean;
-    message?: string;
-  };
 };
 
 type Schedule = {
@@ -192,6 +182,23 @@ function ConfigLocation({
       // Translators: Authorize read is a button label; use its translation.
       "Selecting a file keeps the path in this pending proposal, which is validated and saved automatically when you leave this section. Authorization is requested only when you explicitly choose Authorize read.",
     )}</p>
+  </section>;
+}
+
+/**
+ * Shown instead of editable controls when the host system owns the file. On
+ * NixOS, services.clamav writes /etc/clamav and the next rebuild would undo
+ * any change made here.
+ */
+function ManagedConfigNotice({ document, option }: { document: ConfigDocument | null; option: string }) {
+  if (document?.managedBy !== "nixos") return null;
+  return <section className="preference-section form-section managed-config-notice" role="note">
+    <h3 className="section-heading">{_("Managed by NixOS")}</h3>
+    <p>{formatCodeTerms(_(
+      // Translators: Keep NixOS and {option} unchanged; {option} is a NixOS option name.
+      "Generated from {option}. Change it there and rebuild.",
+      { option },
+    ), [option])}</p>
   </section>;
 }
 
@@ -474,6 +481,7 @@ const ConfigPreferences = forwardRef<ConfigPreferencesHandle, ConfigPreferencesP
         needsSizeUnitMigration: loaded.needs_size_unit_migration === true,
         readable: loaded.readable ?? false,
         error: loaded.error,
+        ...(loaded.managed_by === "nixos" ? { managedBy: "nixos" as const } : {}),
       };
       changeConfigContext();
       if (kind === "freshclam") setFreshclam(next);
@@ -489,7 +497,7 @@ const ConfigPreferences = forwardRef<ConfigPreferencesHandle, ConfigPreferencesP
       setScanner(status);
       setBackend(status.configured_backend);
     } catch (error) {
-      notify(String(error), "error");
+      notify(errorMessage(error), "error");
     }
   }, []);
 
@@ -512,7 +520,7 @@ const ConfigPreferences = forwardRef<ConfigPreferencesHandle, ConfigPreferencesP
         setSchedule(next);
         setScheduleBaseline(next);
       } catch (error) {
-        notify(String(error), "error");
+        notify(errorMessage(error), "error");
       }
     })();
   }, [loadConfig, refreshScanner]);
@@ -533,7 +541,7 @@ const ConfigPreferences = forwardRef<ConfigPreferencesHandle, ConfigPreferencesP
       }
       await selectConfig(kind, detected.path);
     } catch (error) {
-      notify(String(error), "error");
+      notify(errorMessage(error), "error");
     }
   }, [selectConfig]);
 
@@ -547,7 +555,7 @@ const ConfigPreferences = forwardRef<ConfigPreferencesHandle, ConfigPreferencesP
       }
       await selectConfig(kind, path);
     } catch (error) {
-      notify(String(error), "error");
+      notify(errorMessage(error), "error");
     }
   }, [selectConfig]);
 
@@ -581,7 +589,7 @@ const ConfigPreferences = forwardRef<ConfigPreferencesHandle, ConfigPreferencesP
       );
     } catch (error) {
       if (requestId === loadRequests.current[kind]) {
-        notify(String(error), "error");
+        notify(errorMessage(error), "error");
       }
     } finally {
       setConfigLoadCount((count) => count - 1);
@@ -605,7 +613,7 @@ const ConfigPreferences = forwardRef<ConfigPreferencesHandle, ConfigPreferencesP
     try {
       await openExternal(url);
     } catch (error) {
-      notify(`${_("Could not open link")}: ${String(error)}`, "error");
+      notify(`${_("Could not open link")}: ${errorMessage(error)}`, "error");
     }
   };
 
@@ -618,7 +626,7 @@ const ConfigPreferences = forwardRef<ConfigPreferencesHandle, ConfigPreferencesP
       notify(_("Scan backend saved."), "success");
     } catch (error) {
       setBackend(previous);
-      notify(String(error), "error");
+      notify(errorMessage(error), "error");
     }
   }, [backend, refreshScanner]);
 
@@ -682,7 +690,8 @@ const ConfigPreferences = forwardRef<ConfigPreferencesHandle, ConfigPreferencesP
       setReport({ tone: "error", message: _("Choose a configuration file before applying its changes.") });
       return;
     }
-    const clamdIncluded = changedConfigs.some((proposal) => proposal.kind === "clamd");
+    const checkedConfigs = contentProposals(changedConfigs, [freshclamSnapshot, clamdSnapshot]);
+    const clamdIncluded = checkedConfigs.some((proposal) => proposal.kind === "clamd");
     if (clamdIncluded) {
       const onAccessIncluded = (clamdSnapshot?.values.OnAccessIncludePath?.length ?? 0) > 0;
       const hasLoopPrevention = Boolean(
@@ -698,7 +707,7 @@ const ConfigPreferences = forwardRef<ConfigPreferencesHandle, ConfigPreferencesP
 
     setBusy(true);
     try {
-      for (const config of changedConfigs) {
+      for (const config of checkedConfigs) {
         const validation = await request<{ valid: boolean; errors: string[] }>("config.validate", { kind: config.kind, values: config.values });
         if (!isCurrentAttempt()) {
           return;
@@ -803,7 +812,7 @@ const ConfigPreferences = forwardRef<ConfigPreferencesHandle, ConfigPreferencesP
       if (!isCurrentAttempt()) {
         return;
       }
-      const technicalDetails = String(error);
+      const technicalDetails = errorMessage(error);
       setReport({ tone: "error", message: _("Some changes could not be applied."), technicalDetails });
     } finally {
       setBusy(false);
@@ -826,14 +835,9 @@ const ConfigPreferences = forwardRef<ConfigPreferencesHandle, ConfigPreferencesP
     onDirtyChange?.(dirty);
   }, [freshclam, clamd, schedule, scheduleBaseline, onDirtyChange]);
 
-  const scannerSummary = useMemo(() => {
-    if (!scanner) return _("Checking scanner status…");
-    return scanner.daemon_status.connected
-      ? _("Daemon connected")
-      : scanner.daemon_status.message || (scanner.available ? _("Scanner available") : _("Scanner unavailable"));
-  }, [scanner]);
-
   const freshclamValues = freshclam?.values ?? EMPTY_VALUES;
+  const freshclamManaged = freshclam?.managedBy === "nixos";
+  const clamdManaged = clamd?.managedBy === "nixos";
   const clamdValues = clamd?.values ?? EMPTY_VALUES;
   const setFreshclamField = (key: string, next: string) => updateConfig("freshclam", (values) => valuesForSingle(values, key, next));
   const setClamdField = (key: string, next: string) => updateConfig("clamd", (values) => valuesForSingle(values, key, next));
@@ -856,6 +860,8 @@ const ConfigPreferences = forwardRef<ConfigPreferencesHandle, ConfigPreferencesP
         // Translators: Keep freshclam.conf unchanged; it is a configuration file name.
         "freshclam.conf",
       )} kind="freshclam" document={freshclam} onDetect={detectConfig} onBrowse={browseConfig} onAuthorize={authorizeRead} />
+      <ManagedConfigNotice document={freshclam} option="services.clamav.updater.settings" />
+      <fieldset className="config-fieldset" disabled={freshclamManaged}>
       <section className="preference-section form-section"><h3 className="section-heading">{_("Paths")}</h3>
         <TextField label={_("Database Directory")} field="DatabaseDirectory" value={value(freshclamValues, "DatabaseDirectory")} onChange={(next) => setFreshclamField("DatabaseDirectory", next)} />
         <TextField label={_("Update Log File")} field="UpdateLogFile" value={value(freshclamValues, "UpdateLogFile")} onChange={(next) => setFreshclamField("UpdateLogFile", next)} />
@@ -880,6 +886,7 @@ const ConfigPreferences = forwardRef<ConfigPreferencesHandle, ConfigPreferencesP
         )}</p>
         <CustomUrlListField failedSourceFingerprint={failedSourceFingerprint} values={freshclamValues.DatabaseCustomURL ?? NO_CUSTOM_URLS} onChange={(next) => updateConfig("freshclam", (values) => valuesForMany(values, "DatabaseCustomURL", next))} />
       </section>
+      </fieldset>
       <section className="preference-section form-section signature-providers" aria-labelledby="signature-providers-title">
         <h3 id="signature-providers-title" className="section-heading">{_("Signature Providers")}</h3>
         <ul className="signature-provider-list">
@@ -891,12 +898,14 @@ const ConfigPreferences = forwardRef<ConfigPreferencesHandle, ConfigPreferencesP
           <li className="signature-provider-row"><span className="row-copy signature-provider-copy"><strong id="signature-provider-interserver">InterServer</strong><small className="muted">{_("Community hash, web-shell, and general malware signature databases.")}</small></span><button className="button signature-provider-action" type="button" aria-describedby="signature-provider-interserver" onClick={() => void openReference("http://sigs.interserver.net/")}>{_("Open provider")}<Icon name="external-link" /></button></li>
         </ul>
       </section>
+      <fieldset className="config-fieldset" disabled={freshclamManaged}>
       <section className="preference-section form-section"><h3 className="section-heading">{_("Proxy Settings")}</h3>
         <TextField label={_("Proxy Server")} field="HTTPProxyServer" value={value(freshclamValues, "HTTPProxyServer")} onChange={(next) => setFreshclamField("HTTPProxyServer", next)} />
         <NumberField label={_("Proxy Port")} field="HTTPProxyPort" value={numberValue(freshclamValues, "HTTPProxyPort", 0)} min={0} max={65535} note={_("0 disables the proxy port.")} onChange={(next) => setFreshclamField("HTTPProxyPort", String(next))} />
         <TextField label={_("Proxy Username")} field="HTTPProxyUsername" value={value(freshclamValues, "HTTPProxyUsername")} onChange={(next) => setFreshclamField("HTTPProxyUsername", next)} />
         <TextField label={_("Proxy Password")} field="HTTPProxyPassword" type="password" value={value(freshclamValues, "HTTPProxyPassword")} onChange={(next) => setFreshclamField("HTTPProxyPassword", next)} />
       </section>
+      </fieldset>
     </>}
 
     {section === "scanner" && <>
@@ -909,13 +918,15 @@ const ConfigPreferences = forwardRef<ConfigPreferencesHandle, ConfigPreferencesP
           // Translators: Keep clamscan unchanged; it is the scanner command name.
           "Standalone Scanner (clamscan)",
         )}</option></select></label>
-        <div className="setting-row"><span className="row-copy"><strong>{_("Daemon Status")}</strong><small className="muted">{scannerSummary}</small></span><button className="button" type="button" onClick={() => void refreshScanner()}>{_("Refresh Status")}</button></div>
+        <div className="setting-row"><span className="row-copy"><strong>{_("Daemon Status")}</strong><small className="muted">{scannerSummary(scanner)}</small></span><button className="button" type="button" onClick={() => void refreshScanner()}>{_("Refresh Status")}</button></div>
         <button className="button" type="button" onClick={() => void openReference("https://clamui.com/docs/reference/scan-backends/")}>{_("Documentation")}</button>
       </section>
       <ConfigLocation label={_(
         // Translators: Keep clamd.conf unchanged; it is a configuration file name.
         "clamd.conf",
       )} kind="clamd" document={clamd} onDetect={detectConfig} onBrowse={browseConfig} onAuthorize={authorizeRead} />
+      <ManagedConfigNotice document={clamd} option="services.clamav.daemon.settings" />
+      <fieldset className="config-fieldset" disabled={clamdManaged}>
       <section className="preference-section form-section"><h3 className="section-heading">{_("File Type Scanning")}</h3>
         {FILE_TYPE_FIELDS.map((key) => <BooleanField key={key} label={fileTypeLabels[key]} field={key} checked={enabled(clamdValues, key, true)} onChange={(next) => setClamdField(key, next ? "yes" : "no")} />)}
       </section>
@@ -929,6 +940,7 @@ const ConfigPreferences = forwardRef<ConfigPreferencesHandle, ConfigPreferencesP
         <TextField label={_("Log File Path")} field="clamd-LogFile" value={value(clamdValues, "LogFile")} onChange={(next) => setClamdField("LogFile", next)} />
         {SCANNER_BOOLEAN_FIELDS.map((key) => <BooleanField key={key} label={key === "LogVerbose" ? _("Verbose Logging") : _("Syslog Logging")} field={`clamd-${key}`} checked={enabled(clamdValues, key)} onChange={(next) => setClamdField(key, next ? "yes" : "no")} />)}
       </section>
+      </fieldset>
     </>}
 
     {section === "onaccess" && <>
@@ -937,6 +949,8 @@ const ConfigPreferences = forwardRef<ConfigPreferencesHandle, ConfigPreferencesP
         // Translators: Keep clamd.conf unchanged; it is a configuration file name.
         "clamd.conf",
       )} kind="clamd" document={clamd} onDetect={detectConfig} onBrowse={browseConfig} onAuthorize={authorizeRead} />
+      <ManagedConfigNotice document={clamd} option="services.clamav.daemon.settings" />
+      <fieldset className="config-fieldset" disabled={clamdManaged}>
       <section className="preference-section form-section"><h3 className="section-heading">{_("Monitored Paths")}</h3>
         <StringListField label={_("Include Paths")} field="OnAccessIncludePath" values={clamdValues.OnAccessIncludePath ?? []} placeholder="/home" onChange={(next) => setClamdMany("OnAccessIncludePath", next)} />
         <StringListField label={_("Exclude Paths")} field="OnAccessExcludePath" values={clamdValues.OnAccessExcludePath ?? []} placeholder="/proc" onChange={(next) => setClamdMany("OnAccessExcludePath", next)} />
@@ -969,6 +983,7 @@ const ConfigPreferences = forwardRef<ConfigPreferencesHandle, ConfigPreferencesP
         <NumberField label={_("Exclude User ID")} field="OnAccessExcludeUID" value={numberValue(clamdValues, "OnAccessExcludeUID", 0)} min={0} max={65534} onChange={(next) => setClamdField("OnAccessExcludeUID", String(next))} />
         <BooleanField label={_("Exclude Root User")} field="OnAccessExcludeRootUID" checked={enabled(clamdValues, "OnAccessExcludeRootUID")} onChange={(next) => setClamdField("OnAccessExcludeRootUID", next ? "yes" : "no")} />
       </section>
+      </fieldset>
     </>}
 
     {section === "scheduled" && <>

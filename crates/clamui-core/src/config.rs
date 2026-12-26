@@ -96,7 +96,10 @@ impl ConfigDocument {
                 "latin-1",
             ),
         };
-        let raw_lines = content.lines().map(str::to_owned).collect::<Vec<_>>();
+        let raw_lines = content
+            .split_inclusive('\n')
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
         let mut values = BTreeMap::<String, Vec<String>>::new();
         let mut line_numbers = BTreeMap::<String, Vec<usize>>::new();
         let mut key_order = Vec::new();
@@ -143,7 +146,7 @@ impl ConfigDocument {
         for key in existing {
             if !proposed.contains_key(&key) {
                 for line in updated.line_numbers.get(&key).into_iter().flatten() {
-                    updated.raw_lines[*line].clear();
+                    retain_line_ending(&mut updated.raw_lines[*line], "");
                 }
                 updated.values.remove(&key);
                 updated.line_numbers.remove(&key);
@@ -153,7 +156,7 @@ impl ConfigDocument {
             let old_lines = updated.line_numbers.remove(&key).unwrap_or_default();
             if entries.is_empty() {
                 for line in old_lines {
-                    updated.raw_lines[line].clear();
+                    retain_line_ending(&mut updated.raw_lines[line], "");
                 }
                 updated.values.remove(&key);
                 continue;
@@ -165,7 +168,10 @@ impl ConfigDocument {
             for (index, value) in entries.iter().enumerate() {
                 if let Some(line) = old_lines.get(index) {
                     if self.values.get(&key).and_then(|values| values.get(index)) != Some(value) {
-                        updated.raw_lines[*line] = render_directive(&key, value);
+                        retain_line_ending(
+                            &mut updated.raw_lines[*line],
+                            &render_directive(&key, value),
+                        );
                     }
                     new_lines.push(*line);
                 } else {
@@ -173,7 +179,7 @@ impl ConfigDocument {
                 }
             }
             for stale in old_lines.iter().skip(entries.len()) {
-                updated.raw_lines[*stale].clear();
+                retain_line_ending(&mut updated.raw_lines[*stale], "");
             }
             updated.values.insert(key.clone(), entries);
             updated.line_numbers.insert(key, new_lines);
@@ -209,14 +215,16 @@ impl ConfigDocument {
         for (index, value) in entries.iter().enumerate() {
             let rendered = render_directive(key, value);
             if let Some(line) = old_lines.get(index) {
-                self.raw_lines[*line] = rendered;
+                if self.values.get(key).and_then(|values| values.get(index)) != Some(value) {
+                    retain_line_ending(&mut self.raw_lines[*line], &rendered);
+                }
                 new_lines.push(*line);
             } else {
                 new_lines.push(usize::MAX);
             }
         }
         for stale in old_lines.iter().skip(entries.len()) {
-            self.raw_lines[*stale].clear();
+            retain_line_ending(&mut self.raw_lines[*stale], "");
         }
         if entries.is_empty() {
             self.values.remove(key);
@@ -230,7 +238,7 @@ impl ConfigDocument {
     }
 
     fn serialize(&self) -> String {
-        let mut lines = self.raw_lines.clone();
+        let mut content = self.raw_lines.concat();
         let mut additions = Vec::new();
         for key in &self.key_order {
             let Some(values) = self.values.get(key) else {
@@ -244,24 +252,71 @@ impl ConfigDocument {
             }
         }
         if !additions.is_empty() {
-            if lines.last().is_some_and(|last| !last.trim().is_empty()) {
-                lines.push(String::new());
+            let ending = self
+                .raw_lines
+                .iter()
+                .map(|line| line_ending(line))
+                .find(|ending| !ending.is_empty())
+                .unwrap_or("\n");
+            if !content.is_empty() && !content.ends_with('\n') {
+                content.push_str(ending);
             }
-            lines.extend(additions);
+            if self
+                .raw_lines
+                .last()
+                .is_some_and(|last| !last.trim().is_empty())
+            {
+                content.push_str(ending);
+            }
+            for addition in additions {
+                content.push_str(&addition);
+                content.push_str(ending);
+            }
         }
-        if lines.is_empty() {
-            String::new()
-        } else {
-            format!("{}\n", lines.join("\n"))
-        }
+        content
     }
+
+    fn encode(&self, content: &str) -> AppResult<Vec<u8>> {
+        if self.encoding == "utf-8" {
+            return Ok(content.as_bytes().to_vec());
+        }
+        content
+            .chars()
+            .map(|character| {
+                u8::try_from(character as u32).map_err(|_| {
+                    "Configuration contains characters that cannot be encoded as Latin-1".to_owned()
+                })
+            })
+            .collect()
+    }
+}
+
+fn line_ending(line: &str) -> &'static str {
+    if line.ends_with("\r\n") {
+        "\r\n"
+    } else if line.ends_with('\n') {
+        "\n"
+    } else {
+        ""
+    }
+}
+
+fn retain_line_ending(line: &mut String, updated: &str) {
+    let ending = line_ending(line);
+    line.clear();
+    line.push_str(updated);
+    line.push_str(ending);
 }
 
 #[cfg(feature = "fuzzing")]
 #[doc(hidden)]
 pub fn fuzz_config_round_trip(bytes: &[u8]) {
     let document = ConfigDocument::parse(bytes);
-    let reparsed = ConfigDocument::parse(document.serialize().as_bytes());
+    let encoded = document
+        .encode(&document.serialize())
+        .expect("original encoding");
+    assert_eq!(encoded, bytes);
+    let reparsed = ConfigDocument::parse(&encoded);
     assert_eq!(document.values, reparsed.values);
     assert_eq!(document.key_order, reparsed.key_order);
 }
@@ -272,6 +327,7 @@ struct Proposal {
     path: PathBuf,
     document: Option<ConfigDocument>,
     content: String,
+    encoded: Vec<u8>,
     changed: bool,
 }
 
@@ -362,14 +418,17 @@ fn load(ctx: &Context, args: Value) -> AppResult<Value> {
         );
     };
     let path = absolute_path(&path)?;
+    let managed = managed_by(&path);
     match read_config_bytes(ctx, &path) {
         Ok(bytes) => {
             let mut document = ConfigDocument::parse(&bytes);
-            let needs_size_unit_migration = if kind.resolved_kind() == ConfigKind::Clamd {
-                document.normalize_size_units()
-            } else {
-                false
-            };
+            // A managed file is shown as read, since it is never rewritten here.
+            let needs_size_unit_migration =
+                if kind.resolved_kind() == ConfigKind::Clamd && managed.is_none() {
+                    document.normalize_size_units()
+                } else {
+                    false
+                };
             Ok(json!({
                 "kind": kind.as_str(),
                 "path": path,
@@ -377,6 +436,7 @@ fn load(ctx: &Context, args: Value) -> AppResult<Value> {
                 "readable": true,
                 "encoding": document.encoding,
                 "needs_size_unit_migration": needs_size_unit_migration,
+                "managed_by": managed,
             }))
         }
         Err(error) => Ok(json!({
@@ -386,6 +446,7 @@ fn load(ctx: &Context, args: Value) -> AppResult<Value> {
             "readable": false,
             "needs_size_unit_migration": false,
             "error": error,
+            "managed_by": managed,
         })),
     }
 }
@@ -398,7 +459,8 @@ fn read_authorized(ctx: &Context, args: Value) -> AppResult<Value> {
     let document = ConfigDocument::parse(&bytes);
     cache_authorized_document(path.clone(), document.clone());
     let mut display_document = document;
-    let needs_size_unit_migration = display_document.normalize_size_units();
+    let needs_size_unit_migration =
+        managed_by(&path).is_none() && display_document.normalize_size_units();
     Ok(json!({
         "path": path,
         "values": display_document.values_json(),
@@ -475,7 +537,7 @@ fn save(ctx: &Context, args: Value, apply_schedule: bool) -> AppResult<Value> {
         for position in 0..direct.len() {
             let index = direct[position];
             let proposal = &proposals[index];
-            match write_direct(ctx, &proposal.path, proposal.content.as_bytes()) {
+            match write_direct(ctx, &proposal.path, &proposal.encoded) {
                 Ok(()) => outcomes[index].written = true,
                 Err(error) => {
                     outcomes[index].error = Some(error.clone());
@@ -505,7 +567,7 @@ fn save(ctx: &Context, args: Value, apply_schedule: bool) -> AppResult<Value> {
             .iter()
             .map(|index| {
                 let proposal = &proposals[*index];
-                crate::privileged::stage_config(proposal.content.as_bytes(), &proposal.path)
+                crate::privileged::stage_config(&proposal.encoded, &proposal.path)
             })
             .collect::<AppResult<Vec<_>>>();
         match staged.and_then(|writes| crate::privileged::write_staged_configs(ctx, &writes)) {
@@ -752,23 +814,55 @@ fn prepare_proposals(ctx: &Context, arguments: &Map<String, Value>) -> AppResult
                     .replace("{error}", &error)
             })?,
         };
-        let mut proposal = loaded.replace_values(proposed_values);
-        proposal.normalize_size_units();
-        let errors = validate_values(ctx, kind, &proposal.values);
-        if !errors.is_empty() {
-            return Err(errors.join("\n"));
-        }
-        let content = proposal.serialize();
-        let changed = content != loaded.serialize();
+        let managed = managed_by(&path).is_some();
+        let (proposal, content, changed) =
+            proposed_document(ctx, kind, &path, &loaded, proposed_values, managed)?;
         proposals.push(Proposal {
             kind,
             path,
+            encoded: proposal.encode(&content)?,
             document: Some(proposal),
             content,
             changed,
         });
     }
     Ok(proposals)
+}
+
+/// Applies the proposed values to the file as loaded. A file the host
+/// manages is never rewritten: only its current values pass, compared with
+/// size units normalized on both sides, so switching to it stores just the path.
+fn proposed_document(
+    ctx: &Context,
+    kind: ConfigKind,
+    path: &Path,
+    loaded: &ConfigDocument,
+    proposed_values: BTreeMap<String, Vec<String>>,
+    managed: bool,
+) -> AppResult<(ConfigDocument, String, bool)> {
+    let mut proposal = loaded.replace_values(proposed_values);
+    if managed {
+        let mut current = loaded.clone();
+        current.normalize_size_units();
+        proposal.normalize_size_units();
+        if proposal.serialize() != current.serialize() {
+            return Err(crate::i18n::translate(
+                ctx,
+                // Translators: Keep NixOS and services.clamav unchanged; services.clamav is a NixOS option name.
+                "NixOS manages {path}. Change services.clamav in the NixOS configuration instead.",
+            )
+            .replace("{path}", &path.to_string_lossy()));
+        }
+        return Ok((loaded.clone(), loaded.serialize(), false));
+    }
+    proposal.normalize_size_units();
+    let errors = validate_values(ctx, kind, &proposal.values);
+    if !errors.is_empty() {
+        return Err(errors.join("\n"));
+    }
+    let content = proposal.serialize();
+    let changed = content != loaded.serialize();
+    Ok((proposal, content, changed))
 }
 
 fn manual_configurations(proposals: Vec<Proposal>, outcomes: &[ConfigOutcome]) -> Vec<Value> {
@@ -899,6 +993,17 @@ fn needs_elevation(path: &Path) -> bool {
         return fs::OpenOptions::new().write(true).open(path).is_err();
     }
     crate::privileged::validate_destination(path).is_ok()
+}
+
+/// The system that owns a configuration file ClamUI must not change. On NixOS
+/// the system ClamAV files come from services.clamav, and the next activation
+/// would undo a change, so ClamUI shows them read-only.
+fn managed_by(path: &Path) -> Option<&'static str> {
+    managed_by_on(path, crate::host::nixos_host())
+}
+
+fn managed_by_on(path: &Path, nixos: bool) -> Option<&'static str> {
+    (nixos && crate::privileged::is_clamav_config_destination(path)).then_some("nixos")
 }
 
 fn is_system_path(path: &Path) -> bool {
@@ -1218,6 +1323,30 @@ mod tests {
     use std::path::PathBuf;
 
     #[test]
+    fn nixos_marks_only_clamav_configuration_files_as_managed() {
+        assert_eq!(
+            managed_by_on(Path::new("/etc/clamav/clamd.conf"), true),
+            Some("nixos")
+        );
+        assert_eq!(
+            managed_by_on(Path::new("/etc/clamav/freshclam.conf"), true),
+            Some("nixos")
+        );
+        assert_eq!(
+            managed_by_on(Path::new("/home/user/clamd.conf"), true),
+            None
+        );
+        assert_eq!(
+            managed_by_on(Path::new("/opt/clamav/clamd.conf"), true),
+            None
+        );
+        assert_eq!(
+            managed_by_on(Path::new("/etc/clamav/clamd.conf"), false),
+            None
+        );
+    }
+
+    #[test]
     fn manual_configurations_preserve_native_text_for_failed_or_unconfirmed_writes() {
         let failed_path = PathBuf::from("/etc/clamav/freshclam.conf");
         let failed_document = ConfigDocument::parse(
@@ -1252,6 +1381,7 @@ mod tests {
                     kind: ConfigKind::Freshclam,
                     path: failed_path.clone(),
                     document: Some(failed_document),
+                    encoded: failed_content.as_bytes().to_vec(),
                     content: failed_content,
                     changed: true,
                 },
@@ -1259,6 +1389,7 @@ mod tests {
                     kind: ConfigKind::Clamd,
                     path: PathBuf::from("/etc/clamav/clamd-unconfirmed.conf"),
                     document: Some(unconfirmed_document),
+                    encoded: unconfirmed_content.as_bytes().to_vec(),
                     content: unconfirmed_content,
                     changed: true,
                 },
@@ -1266,6 +1397,7 @@ mod tests {
                     kind: ConfigKind::Clamd,
                     path: PathBuf::from("/etc/clamav/clamd.conf"),
                     document: Some(written_document),
+                    encoded: written_content.as_bytes().to_vec(),
                     content: written_content,
                     changed: true,
                 },
@@ -1273,6 +1405,7 @@ mod tests {
                     kind: ConfigKind::Onaccess,
                     path: PathBuf::from("/etc/clamav/onaccess.conf"),
                     document: Some(unchanged_document),
+                    encoded: unchanged_content.as_bytes().to_vec(),
                     content: unchanged_content,
                     changed: false,
                 },
@@ -1325,6 +1458,51 @@ mod tests {
                 }),
             ]
         );
+    }
+
+    #[test]
+    fn a_managed_file_is_selected_as_read_and_never_rewritten() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let ctx = test_context(directory.path());
+        let path = Path::new("/etc/clamav/clamd.conf");
+        // Plain byte counts would get size units in a file ClamUI owns.
+        let loaded = ConfigDocument::parse(b"MaxFileSize 104857600\nLogVerbose no\n");
+        let proposed = loaded.values.clone();
+
+        let (_, _, changed) = proposed_document(
+            &ctx,
+            ConfigKind::Clamd,
+            path,
+            &loaded,
+            proposed.clone(),
+            true,
+        )
+        .expect("selecting the managed file as read");
+        assert!(!changed);
+        // The GUI may hold the same values with size units added.
+        let mut shown = proposed.clone();
+        shown.insert("MaxFileSize".to_owned(), vec!["104857600M".to_owned()]);
+        let (document, content, changed) =
+            proposed_document(&ctx, ConfigKind::Clamd, path, &loaded, shown, true)
+                .expect("selecting the managed file as shown");
+        assert!(!changed);
+        assert_eq!(content, loaded.serialize());
+        assert_eq!(document.values, loaded.values);
+        let (_, _, changed) = proposed_document(
+            &ctx,
+            ConfigKind::Clamd,
+            path,
+            &loaded,
+            proposed.clone(),
+            false,
+        )
+        .expect("an owned file");
+        assert!(changed);
+
+        let mut edited = proposed;
+        edited.insert("LogVerbose".to_owned(), vec!["yes".to_owned()]);
+        let refused = proposed_document(&ctx, ConfigKind::Clamd, path, &loaded, edited, true).err();
+        assert!(refused.is_some_and(|error| error.contains("NixOS manages")));
     }
 
     fn test_context(directory: &std::path::Path) -> Context {

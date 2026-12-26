@@ -1,9 +1,11 @@
 mod accent_color;
+mod appearance_watch;
 #[cfg(target_os = "linux")]
 mod clipboard;
 mod model;
 mod notifications;
 mod policy;
+mod power_off;
 mod restart;
 mod runtime;
 mod scan_progress;
@@ -16,12 +18,14 @@ use clamui_core::common::path_to_wire;
 use std::{
     env,
     ffi::OsString,
+    io::{self, Write},
     path::{Path, PathBuf},
 };
 
 const NORMALIZED_GUI_ARGS: &str = "CLAMUI_NORMALIZED_GUI_ARGS";
 
 fn main() {
+    clamui_core::common::restore_launch_cwd();
     let mut raw = env::args_os();
     let executable = PathBuf::from(raw.next().unwrap_or_else(|| OsString::from("clamui")));
     let raw_args: Vec<OsString> = raw.collect();
@@ -54,9 +58,7 @@ fn route_main(executable: &Path, raw_args: &[OsString]) -> i32 {
             .unwrap_or_else(report_non_unicode_cli_argument);
     }
     if clamui_core::cli::is_cli(raw_args) {
-        return unicode_args(raw_args)
-            .map(|args| clamui_core::cli::run(&args))
-            .unwrap_or_else(report_non_unicode_cli_argument);
+        return clamui_core::cli::run_os(raw_args);
     }
     match unicode_args(raw_args) {
         Ok(args) => run_gui(args),
@@ -71,7 +73,7 @@ fn run_gui(args: Vec<String>) -> i32 {
     match runtime::run(args) {
         Ok(()) => 0,
         Err(error) => {
-            eprintln!("ClamUI could not start: {error}");
+            let _ = writeln!(io::stderr(), "ClamUI could not start: {error}");
             1
         }
     }
@@ -85,7 +87,10 @@ fn unicode_args(raw_args: &[OsString]) -> Result<Vec<String>, ()> {
 }
 
 fn report_non_unicode_cli_argument(_: ()) -> i32 {
-    eprintln!("ClamUI CLI arguments must be valid Unicode; use the GUI file-selection route for arbitrary filesystem names.");
+    let _ = writeln!(
+        io::stderr(),
+        "ClamUI CLI arguments must be valid Unicode; use the GUI file-selection route for arbitrary filesystem names."
+    );
     2
 }
 
@@ -94,13 +99,19 @@ fn normalize_and_reexec_gui(executable: &Path, raw_args: &[OsString]) -> i32 {
     use std::os::unix::process::CommandExt;
 
     if env::var_os(NORMALIZED_GUI_ARGS).is_some() {
-        eprintln!("ClamUI could not normalize a non-Unicode GUI argument");
+        let _ = writeln!(
+            io::stderr(),
+            "ClamUI could not normalize a non-Unicode GUI argument"
+        );
         return 2;
     }
     let cwd = match env::current_dir() {
         Ok(cwd) => cwd,
         Err(error) => {
-            eprintln!("ClamUI could not determine the current directory: {error}");
+            let _ = writeln!(
+                io::stderr(),
+                "ClamUI could not determine the current directory: {error}"
+            );
             return 1;
         }
     };
@@ -120,12 +131,18 @@ fn normalize_and_reexec_gui(executable: &Path, raw_args: &[OsString]) -> i32 {
         .args(normalized)
         .env(NORMALIZED_GUI_ARGS, "1")
         .exec();
-    eprintln!("ClamUI could not restart with normalized GUI arguments: {error}");
+    let _ = writeln!(
+        io::stderr(),
+        "ClamUI could not restart with normalized GUI arguments: {error}"
+    );
     1
 }
 
 #[cfg(not(unix))]
 fn normalize_and_reexec_gui(_executable: &Path, _raw_args: &[OsString]) -> i32 {
-    eprintln!("ClamUI cannot preserve a non-Unicode GUI argument on this platform");
+    let _ = writeln!(
+        io::stderr(),
+        "ClamUI cannot preserve a non-Unicode GUI argument on this platform"
+    );
     2
 }

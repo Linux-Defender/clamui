@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type JSX } from "react";
 
 import { _, ngettext } from "../i18n";
-import { notify, onEvent, request } from "../api";
+import { notify, onEvent, request, errorMessage } from "../api";
 import { Icon } from "../Icon";
 import { Modal } from "../Modal";
 
@@ -52,9 +52,6 @@ type DatabaseProps = {
 };
 
 
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 function serviceDescription(service: ServiceStatus): string {
   switch (service.status) {
@@ -83,7 +80,7 @@ function databaseDescription(database: DatabaseStatus | undefined): JSX.Element 
 export function formatResultSummary(result: UpdateResult): string {
   const lines = [
     _("Status: {status}", { status: result.status === "warning" ? _("Warning") : result.status }),
-    _("Method: {method}", { method: result.update_method === "service_signal" ? _("freshclam service signal accepted") : _("manual freshclam") }),
+    _("Method: {method}", { method: result.update_method === "service_signal" ? _("freshclam service restart") : _("manual freshclam") }),
     _("Exit code: {code}", { code: result.exit_code }),
   ];
   if (result.databases_updated > 0) lines.push(ngettext("Database updated: {count}", "Databases updated: {count}", result.databases_updated, { count: result.databases_updated }));
@@ -98,7 +95,7 @@ export function formatResultSummary(result: UpdateResult): string {
       : cooldown ? _("Rate limited until {cooldown}", { cooldown }) : _("Rate limited"));
   }
   if (result.update_method === "service_signal" && result.status === "success" && !result.service_confirmed) {
-    lines.push(_("The service accepted the signal; it performs the update asynchronously. Check its logs for completion."));
+    lines.push(_("The restart was queued. Check the freshclam logs for the update result."));
   }
   if (result.error_message) lines.push(_("Error: {error}", { error: result.error_message }));
   return lines.join("\n");
@@ -109,7 +106,7 @@ export function updateResultNotification(result: UpdateResult): Parameters<typeo
   if (result.status === "cancelled") return [result.update_method === "service_signal" && result.stderr ? result.stderr : _("Database update cancelled"), "warning"];
   if (result.status === "warning" && result.update_method === "service_signal") return [result.error_message || _("Database update requested from the freshclam service, but not confirmed"), "warning"];
   if (result.status === "warning") return [_("Database update completed with rate limit warnings"), "warning"];
-  if (result.update_method === "service_signal" && !result.service_confirmed) return [_("Update signal accepted by the freshclam service"), "info"];
+  if (result.update_method === "service_signal" && !result.service_confirmed) return [_("Restart requested for the freshclam service"), "info"];
   return [result.status === "success" ? _("Database update completed") : _("Database is already up to date"), "success"];
 }
 
@@ -144,7 +141,7 @@ export default function Database({ startRequest, onOpenCustomSources }: Database
     try {
       setStatus(await request<UpdaterStatus>("updater.status"));
     } catch (error) {
-      setStatusError(errorText(error));
+      setStatusError(errorMessage(error));
     } finally {
       setLoadingStatus(false);
     }
@@ -223,7 +220,7 @@ export default function Database({ startRequest, onOpenCustomSources }: Database
         setEventsReady(true);
       } else cleanup();
     }).catch((error) => {
-      if (active) setActionError(_("Could not listen for update progress: {error}", { error: errorText(error) }));
+      if (active) setActionError(_("Could not listen for update progress: {error}", { error: errorMessage(error) }));
     });
     return () => {
       active = false;
@@ -247,7 +244,7 @@ export default function Database({ startRequest, onOpenCustomSources }: Database
       notify(...updateResultNotification(update));
       await refreshStatus();
     } catch (error) {
-      if (sequence.current === run) setActionError(errorText(error));
+      if (sequence.current === run) setActionError(errorMessage(error));
     } finally {
       if (sequence.current === run) {
         currentOperationId.current = null;
@@ -274,7 +271,7 @@ export default function Database({ startRequest, onOpenCustomSources }: Database
       if (!response.cancelled) setActionError(_("No matching update operation could be cancelled."));
       else notify(_("Cancellation requested; waiting for freshclam to stop."), "warning");
     } catch (error) {
-      setActionError(errorText(error));
+      setActionError(errorMessage(error));
     }
   };
 

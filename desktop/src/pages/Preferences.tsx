@@ -1,6 +1,6 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 
-import { notify, onEvent, request, startupState } from "../api";
+import { notify, onEvent, request, startupState, errorMessage } from "../api";
 import { type ManualConfiguration, useConfigurationRecovery } from "../ConfigurationRecovery";
 import { _ } from "../i18n";
 import ConfigPreferences, { type ConfigPreferencesHandle, type SaveReport } from "./ConfigPreferences";
@@ -8,7 +8,7 @@ import SettingsPreferences from "./SettingsPreferences";
 
 type Settings = Record<string, unknown>;
 type ConfigSection = "database" | "scanner" | "scheduled" | "onaccess";
-type PreferencePage = "behavior" | "exclusions" | "database" | "scanner" | "scheduled" | "device_scan" | "onaccess" | "virustotal" | "debug";
+type PreferencePage = "behavior" | "exclusions" | "database" | "scanner" | "scheduled" | "device_scan" | "onaccess" | "virustotal" | "yara" | "debug";
 
 const NAVIGATION: Array<{ id: PreferencePage; label: () => string; config?: ConfigSection }> = [
   { id: "behavior", label: () => _("Behavior") },
@@ -19,6 +19,7 @@ const NAVIGATION: Array<{ id: PreferencePage; label: () => string; config?: Conf
   { id: "device_scan", label: () => _("Device Scan") },
   { id: "onaccess", label: () => _("On-Access"), config: "onaccess" },
   { id: "virustotal", label: () => _("VirusTotal") },
+  { id: "yara", label: () => _("YARA-X") },
   { id: "debug", label: () => _("Debug") },
 ];
 
@@ -32,7 +33,7 @@ export type PreferencesProps = {
   onSaveStatusChange?: (status: { dirty: boolean; busy: boolean }) => void;
 };
 
-/** The nine-page preferences host. Config pages stay mounted to retain unsaved drafts. */
+/** The ten-page preferences host. Config pages stay mounted to retain unsaved drafts. */
 const Preferences = forwardRef<PreferencesHandle, PreferencesProps>(function Preferences({ active, customSourceRequest, onSaveStatusChange }, ref) {
   const { open: openConfigurationRecovery } = useConfigurationRecovery();
   const [settings, setSettings] = useState<Settings | null>(null);
@@ -68,7 +69,7 @@ const Preferences = forwardRef<PreferencesHandle, PreferencesProps>(function Pre
         confirmedSettingsRef.current = loaded;
         setSettings(loaded);
       })
-      .catch((error: unknown) => notify(_("Unable to load preferences: {error}", { error: String(error) }), "error"));
+      .catch((error: unknown) => notify(_("Unable to load preferences: {error}", { error: errorMessage(error) }), "error"));
     void request<Record<string, unknown>>("platform.system_info")
       .then((info) => {
         if (!active) return;
@@ -118,7 +119,7 @@ const Preferences = forwardRef<PreferencesHandle, PreferencesProps>(function Pre
           const durableValue = confirmedSettingsRef.current[key];
           settingsRef.current = { ...settingsRef.current, [key]: durableValue };
           setSettings(settingsRef.current);
-          notify(_("Could not save preference: {error}", { error: String(error) }), "error");
+          notify(_("Could not save preference: {error}", { error: errorMessage(error) }), "error");
         }
         return false;
       }

@@ -2223,28 +2223,13 @@ msgstr[1] ""
 msgid "Could not find the running freshclam service"
 msgstr "Impossible de trouver le service freshclam en cours d'exécution"
 
-#. Translators: Keep `freshclam` unchanged; preserve `{unit}` as the systemd service name.
-#: crates/clamui-core/src/updater.rs:1290
-msgid "Update signal sent to the freshclam service ({unit})"
-msgstr "Signal de mise à jour envoyé au service freshclam ({unit})"
+msgid "Restart requested for the freshclam service ({unit})"
+msgstr "Redémarrage du service freshclam ({unit}) demandé"
 
 #. Translators: Keep `freshclam` unchanged.
-#: crates/clamui-core/src/updater.rs:1329
-msgid ""
-"Cancelled after administrator authorization was requested. The update signal "
-"may already have been sent to the freshclam service."
-msgstr ""
-"Annulé après la demande d'autorisation administrateur. Le signal de mise à "
-"jour a peut-être déjà été envoyé au service freshclam."
-
-#. Translators: Keep `pkexec`, `systemctl`, `/usr/bin` and `/bin` unchanged.
-#: crates/clamui-core/src/updater.rs:1363
-msgid ""
-"Administrator authorization was not requested: pkexec and systemctl must be "
-"trusted system programs in /usr/bin or /bin."
-msgstr ""
-"L'autorisation administrateur n'a pas été demandée : pkexec et systemctl "
-"doivent être des programmes système de confiance dans /usr/bin ou /bin."
+#: crates/clamui-core/src/updater.rs:1297
+msgid "Cancelled after requesting a restart. The freshclam service may already have been restarted."
+msgstr "Annulation après la demande de redémarrage. Le service freshclam a peut-être déjà été redémarré."
 
 #. Translators: Keep `freshclam`, `PID`, and `sudo systemctl stop clamav-freshclam` unchanged; preserve `{pid}` as the process identifier.
 #: crates/clamui-core/src/updater.rs:1714
@@ -2466,11 +2451,6 @@ msgstr "Base de données mise à jour"
 msgid "Database Update Requested"
 msgstr "Mise à jour de la base de données demandée"
 
-#: desktop/src-tauri/src/notifications.rs:146
-msgid "Freshclam service was signalled to check for updates"
-msgstr ""
-"Un signal a été envoyé au service freshclam pour vérifier les mises à jour"
-
 #: desktop/src-tauri/src/notifications.rs:150
 msgid "{count} virus database was updated"
 msgid_plural "{count} virus databases were updated"
@@ -2634,6 +2614,14 @@ msgstr "Résultats"
 #: desktop/src/App.tsx:340 desktop/src/pages/ConfigPreferences.tsx:608
 msgid "Could not open link"
 msgstr "Impossible d’ouvrir le lien"
+
+#: desktop/src/App.tsx:418
+msgid ""
+"The scan is still stopping, so ClamUI stays open. Close it again once the "
+"scan has ended."
+msgstr ""
+"L’analyse est encore en cours d’arrêt, ClamUI reste donc ouvert. Fermez-le à "
+"nouveau une fois l’analyse terminée."
 
 #. Translators: The em dash separates the two clauses; use your language's usual dash and spacing.
 #: desktop/src/App.tsx:424 desktop/src/App.tsx:439 desktop/src/App.tsx:457
@@ -2815,6 +2803,10 @@ msgstr "Continuer l'analyse"
 msgid "Cancel Scan and Close"
 msgstr "Annuler l'analyse et fermer"
 
+#: desktop/src/App.tsx:1214
+msgid "Cancel Scan and Quit"
+msgstr "Annuler l'analyse et quitter"
+
 #: desktop/src/App.tsx:1126
 msgid "Install Privileged Helper"
 msgstr "Installer le helper privilégié"
@@ -2859,10 +2851,6 @@ msgstr "Réessayer"
 #: desktop/src/App.tsx:1137 desktop/src/HelperTrustErrorDialog.tsx:45
 msgid "Install Helper"
 msgstr "Installer le helper"
-
-#: desktop/src/App.tsx:1137
-msgid "Open Preferences"
-msgstr "Ouvrir les préférences"
 
 #: desktop/src/ConfigurationRecovery.tsx:68
 msgid "Configuration from failed save attempt"
@@ -2943,6 +2931,23 @@ msgstr "Mettre à jour le helper"
 #: desktop/src/HelperTrustErrorDialog.tsx:54 desktop/src/pages/Audit.tsx:664
 msgid "Could not open documentation: {error}"
 msgstr "Impossible d’ouvrir la documentation : {error}"
+
+#: desktop/src/HelperTrustErrorDialog.tsx:26
+msgid ""
+"ClamUI needs its system helper to save protected ClamAV settings, but the "
+"helper is not installed."
+msgstr ""
+"ClamUI a besoin de son utilitaire système pour enregistrer les paramètres "
+"protégés de ClamAV, mais l’utilitaire n’est pas installé."
+
+#: desktop/src/HelperTrustErrorDialog.tsx:29
+msgid ""
+"ClamUI needs its system helper to save protected ClamAV settings, but the "
+"installed helper is not securely set up."
+msgstr ""
+"ClamUI a besoin de son utilitaire système pour enregistrer les paramètres "
+"protégés de ClamAV, mais l’utilitaire installé n’est pas configuré de "
+"manière sécurisée."
 
 #: desktop/src/HelperTrustErrorDialog.tsx:58
 msgid "Protected settings are blocked"
@@ -4309,9 +4314,8 @@ msgstr "État : {status}"
 msgid "Method: {method}"
 msgstr "Méthode : {method}"
 
-#: desktop/src/pages/Database.tsx:86
-msgid "freshclam service signal accepted"
-msgstr "Signal accepté par le service freshclam"
+msgid "freshclam service restart"
+msgstr "Redémarrage du service freshclam"
 
 #: desktop/src/pages/Database.tsx:86
 msgid "manual freshclam"
@@ -4347,13 +4351,8 @@ msgstr "jusqu’à"
 msgid "Rate limited until {cooldown}"
 msgstr "Limite de requêtes active jusqu’à {cooldown}"
 
-#: desktop/src/pages/Database.tsx:101
-msgid ""
-"The service accepted the signal; it performs the update asynchronously. "
-"Check its logs for completion."
-msgstr ""
-"Le service a accepté le signal ; il effectue la mise à jour de manière "
-"asynchrone. Consultez ses journaux pour savoir si elle est terminée."
+msgid "The restart was queued. Check the freshclam logs for the update result."
+msgstr "Le redémarrage a été mis en file d’attente. Consultez les journaux de freshclam pour connaître le résultat de la mise à jour."
 
 #: desktop/src/pages/Database.tsx:108
 msgid "Database update failed"
@@ -4363,9 +4362,8 @@ msgstr "Échec de la mise à jour de la base de données"
 msgid "Database update cancelled"
 msgstr "Mise à jour de la base virale annulée"
 
-#: desktop/src/pages/Database.tsx:112
-msgid "Update signal accepted by the freshclam service"
-msgstr "Signal de mise à jour accepté par le service freshclam"
+msgid "Restart requested for the freshclam service"
+msgstr "Redémarrage du service freshclam demandé"
 
 #: desktop/src/pages/Database.tsx:113
 msgid "Database update completed"
@@ -4742,8 +4740,8 @@ msgid "Checking daemon status…"
 msgstr "Vérification de l’état du démon…"
 
 #: desktop/src/pages/Logs.tsx:416
-msgid "Live refresh is active every 3 seconds."
-msgstr ""
+msgid "Refresh in {seconds} s"
+msgstr "Actualisation dans {seconds} s"
 "L’actualisation en direct est active et s’effectue toutes les 3 secondes."
 
 #: desktop/src/pages/Logs.tsx:417
@@ -5316,17 +5314,9 @@ msgstr "Fichiers en quarantaine"
 msgid "Detected threats isolated from your system."
 msgstr "Les menaces détectées sont isolées de votre système."
 
-#: desktop/src/pages/Quarantine.tsx:297
-msgid "Clear Old Items"
-msgstr "Supprimer les anciens éléments"
-
 #: desktop/src/pages/Quarantine.tsx:300
 msgid "Search by threat name or path"
 msgstr "Rechercher par nom de menace ou par chemin"
-
-#: desktop/src/pages/Quarantine.tsx:300
-msgid "Search by threat name or path…"
-msgstr "Rechercher par nom de menace ou par chemin…"
 
 #: desktop/src/pages/Quarantine.tsx:301
 msgid "Loading quarantine entries…"
@@ -5849,10 +5839,6 @@ msgstr "Lancer l’analyse"
 #: desktop/src/pages/Scan.tsx:681
 msgid "Run EICAR Test"
 msgstr "Exécuter le test EICAR"
-
-#: desktop/src/pages/Scan.tsx:681
-msgid "Select one file before using VirusTotal"
-msgstr "Sélectionnez un seul fichier avant d’utiliser VirusTotal"
 
 #: desktop/src/pages/Scan.tsx:683 desktop/src/pages/ScanOverview.tsx:77
 msgid "Latest scan"
@@ -6865,3 +6851,417 @@ msgstr "Pare-feu UFW (dernière vérification administrateur)"
 #. Translators: UFW is the name of the firewall application.
 msgid "This saved result does not count toward the current status until UFW is checked again with administrator access."
 msgstr "Ce résultat enregistré ne compte pas dans l’état actuel tant qu’UFW n’a pas été vérifié à nouveau avec les droits administrateur."
+
+#: desktop/src/HelperUnavailableNotice.tsx:36
+msgid ""
+"Without the helper, Preferences cannot change the host's Database, Scanner "
+"and On-Access settings. Everything else in ClamUI works."
+msgstr ""
+"Sans le helper, les Préférences ne peuvent pas modifier les réglages Base "
+"virale, Analyseur et Analyse à l’accès du système. Tout le reste de ClamUI "
+"fonctionne."
+
+#: desktop/src/HelperUnavailableNotice.tsx:37
+msgid ""
+"Install the helper with your distribution's ClamUI package. The instructions "
+"list each distribution."
+msgstr ""
+"Installez le helper avec le paquet ClamUI de votre distribution. Les "
+"instructions détaillent chaque distribution."
+
+#: desktop/src/HelperUnavailableNotice.tsx:40
+msgid "How to get the helper"
+msgstr "Comment obtenir le helper"
+
+#: desktop/src/PowerOffDialog.tsx:8
+msgid "Shutting Down"
+msgstr "Arrêt en cours"
+
+#: desktop/src/PowerOffDialog.tsx:9
+msgid "The scan has finished. The computer shuts down in {count} second."
+msgid_plural "The scan has finished. The computer shuts down in {count} seconds."
+msgstr[0] "L’analyse est terminée. L’ordinateur s’éteindra dans {count} seconde."
+msgstr[1] "L’analyse est terminée. L’ordinateur s’éteindra dans {count} secondes."
+
+#: desktop/src/PowerOffDialog.tsx:15
+msgid "Time until shutdown"
+msgstr "Temps restant avant l’arrêt"
+
+#: desktop/src/PowerOffDialog.tsx:16
+msgid "{count} threat was moved to quarantine."
+msgid_plural "{count} threats were moved to quarantine."
+msgstr[0] "{count} menace a été placée en quarantaine."
+msgstr[1] "{count} menaces ont été placées en quarantaine."
+
+#: desktop/src/PowerOffDialog.tsx:17
+msgid "{count} threat could not be moved to quarantine."
+msgid_plural "{count} threats could not be moved to quarantine."
+msgstr[0] "{count} menace n’a pas pu être placée en quarantaine."
+msgstr[1] "{count} menaces n’ont pas pu être placées en quarantaine."
+
+#: desktop/src/PowerOffDialog.tsx:18
+msgid "The scan result is saved in the history."
+msgstr "Le résultat de l’analyse est enregistré dans l’historique."
+
+#: desktop/src/PowerOffDialog.tsx:19
+msgid "Test mode: the computer will not actually shut down."
+msgstr "Mode test : l’ordinateur ne sera pas réellement éteint."
+
+#: desktop/src/PowerOffDialog.tsx:20
+msgid "Cancel Shutdown"
+msgstr "Annuler l’arrêt"
+
+#: desktop/src/PowerOffDialog.tsx:87
+msgid "Test mode: ClamUI would shut down the computer now."
+msgstr "Mode test : ClamUI éteindrait l’ordinateur maintenant."
+
+#: desktop/src/PowerOffDialog.tsx:90
+msgid "The computer was not shut down: {reason}"
+msgstr "L’ordinateur n’a pas été éteint : {reason}"
+
+#: desktop/src/PowerOffDialog.tsx:82 desktop/src/PowerOffDialog.tsx:109
+msgid "Shutdown cancelled."
+msgstr "Arrêt annulé."
+
+#: desktop/src/ScanProgressPanel.tsx:18
+msgid "Shut down the computer when the scan finishes"
+msgstr "Éteindre l’ordinateur à la fin de l’analyse"
+
+#: desktop/src/ScanProgressPanel.tsx:19
+msgid "Move threats to quarantine before shutting down"
+msgstr "Placer les menaces en quarantaine avant l’arrêt"
+
+#: desktop/src/ScanProgressPanel.tsx:20
+msgid "A cancelled or failed scan does not shut down the computer. You can still cancel during a one-minute countdown."
+msgstr "Une analyse annulée ou en échec n’éteint pas l’ordinateur. Vous pouvez encore annuler pendant un compte à rebours d’une minute."
+
+#: desktop/src/powerOff.ts:41
+msgid "The scan has already finished."
+msgstr "L’analyse est déjà terminée."
+
+#: desktop/src/powerOff.ts:43
+msgid "This system asks for a password before shutting down, so ClamUI cannot shut it down unattended."
+msgstr "Ce système demande un mot de passe avant de s’éteindre ; ClamUI ne peut donc pas l’éteindre sans surveillance."
+
+#: desktop/src/powerOff.ts:45
+msgid "This system does not allow ClamUI to shut it down."
+msgstr "Ce système n’autorise pas ClamUI à l’éteindre."
+
+#: desktop/src/powerOff.ts:47
+msgid "ClamUI could not reach the system service that shuts down the computer."
+msgstr "ClamUI n’a pas pu joindre le service système qui éteint l’ordinateur."
+
+#: desktop/src/PowerOffDialog.tsx:74
+msgid "The scan result could not be saved, so the computer was not shut down."
+msgstr "Le résultat de l’analyse n’a pas pu être enregistré, l’ordinateur n’a donc pas été éteint."
+
+#: desktop/src/PowerOffDialog.tsx:73
+msgid "The scan did not finish regularly, so the computer was not shut down."
+msgstr "L’analyse ne s’est pas terminée normalement, l’ordinateur n’a donc pas été éteint."
+
+#: desktop/src/PowerOffDialog.tsx:84
+msgid "The shutdown countdown could not be shown, so the computer was not shut down."
+msgstr "Le compte à rebours avant l’arrêt n’a pas pu être affiché, l’ordinateur n’a donc pas été éteint."
+
+#: desktop/src/PowerOffDialog.tsx:72
+msgid "Another scan was running, so the computer was not shut down."
+msgstr "Une autre analyse était en cours, l’ordinateur n’a donc pas été éteint."
+msgid "Appearance"
+msgstr "Apparence"
+
+msgid "Theme"
+msgstr "Thème"
+
+msgid "Built-in Themes"
+msgstr "Thèmes intégrés"
+
+msgid "Your Themes"
+msgstr "Vos thèmes"
+
+msgid "System"
+msgstr "Système"
+
+msgid "Light"
+msgstr "Clair"
+
+msgid "Dark"
+msgstr "Sombre"
+
+msgid "High Contrast"
+msgstr "Contraste élevé"
+
+msgid "Sepia"
+msgstr "Sépia"
+
+msgid "Your own themes are CSS files in the themes folder."
+msgstr "Vos propres thèmes sont des fichiers CSS dans le dossier des thèmes."
+
+msgid "Open Themes Folder"
+msgstr "Ouvrir le dossier des thèmes"
+
+msgid "The theme {name} could not be loaded. ClamUI shows the system theme instead."
+msgstr "Le thème {name} n’a pas pu être chargé. ClamUI affiche le thème du système à la place."
+
+msgid "CLAMUI_NO_CUSTOM_CSS is set, so custom CSS and your own themes are off."
+msgstr "CLAMUI_NO_CUSTOM_CSS est défini : le CSS personnalisé et vos thèmes sont désactivés."
+
+msgid "Custom CSS"
+msgstr "CSS personnalisé"
+
+msgid "Load custom.css from the configuration folder after the theme. Saved changes apply right away."
+msgstr "Charger custom.css depuis le dossier de configuration après le thème. Les modifications enregistrées s’appliquent immédiatement."
+
+msgid "ClamUI cannot keep text readable with custom CSS. If something becomes hard to read, turn this off."
+msgstr "Avec du CSS personnalisé, ClamUI ne peut pas garantir la lisibilité du texte. Si quelque chose devient difficile à lire, désactivez cette option."
+
+msgid "Open File"
+msgstr "Ouvrir le fichier"
+
+msgid "Open Folder"
+msgstr "Ouvrir le dossier"
+
+msgid "Reload"
+msgstr "Recharger"
+
+msgid "Reset"
+msgstr "Réinitialiser"
+
+msgid "Reset Custom CSS"
+msgstr "Réinitialiser le CSS personnalisé"
+
+msgid "Replace custom.css with the template? The current file is kept as custom.css.bak."
+msgstr "Remplacer custom.css par le modèle ? Le fichier actuel est conservé sous custom.css.bak."
+
+msgid "custom.css was reset."
+msgstr "custom.css a été réinitialisé."
+
+msgid "custom.css does not exist. Reset creates it again."
+msgstr "custom.css n’existe pas. Réinitialiser le recrée."
+
+msgid "custom.css is larger than 256 KB and was not loaded."
+msgstr "custom.css dépasse 256 Ko et n’a pas été chargé."
+
+msgid "custom.css is not UTF-8 text and was not loaded."
+msgstr "custom.css n’est pas du texte UTF-8 et n’a pas été chargé."
+
+msgid "custom.css could not be read."
+msgstr "Impossible de lire custom.css."
+
+msgid "Could not set up custom CSS: {error}"
+msgstr "Impossible de configurer le CSS personnalisé : {error}"
+
+msgid "Could not open {path}: {error}"
+msgstr "Impossible d’ouvrir {path} : {error}"
+msgid "Managed by NixOS"
+msgstr "Géré par NixOS"
+
+#. Translators: Keep NixOS and {option} unchanged; {option} is a NixOS option name.
+msgid "Generated from {option}. Change it there and rebuild."
+msgstr "Généré à partir de {option}. Modifiez-le à cet endroit et reconstruisez le système."
+
+#. Translators: Keep NixOS and services.clamav unchanged; services.clamav is a NixOS option name.
+msgid "NixOS manages {path}. Change services.clamav in the NixOS configuration instead."
+msgstr "NixOS gère {path}. Modifiez plutôt services.clamav dans la configuration NixOS."
+
+#. Translators: keep "NixOS" and "programs.clamui.enable" unchanged.
+msgid "On NixOS, the privileged helper and its polkit policy come from the ClamUI NixOS module (programs.clamui.enable)."
+msgstr "Sous NixOS, le helper privilégié et sa politique polkit proviennent du module NixOS de ClamUI (programs.clamui.enable)."
+
+msgid "The AppImage for scheduled scans is missing or cannot be executed."
+msgstr "L’AppImage utilisée pour les analyses planifiées manque ou ne peut pas être exécutée."
+
+#: crates/clamui-core/src/scanner.rs:2406
+msgid "{program} may have been killed by {signal}, possibly out of memory"
+msgstr "{signal} a peut-être arrêté {program} par manque de mémoire"
+
+#: crates/clamui-core/src/scanner.rs:2411
+msgid "{program} was terminated by signal {signal}"
+msgstr "Le signal {signal} a arrêté {program}"
+
+msgid "Delete Items Older Than 30 Days"
+msgstr "Supprimer les éléments de plus de 30 jours"
+
+msgid "No quarantined files are older than 30 days."
+msgstr "Aucun fichier en quarantaine n'a plus de 30 jours."
+
+#. Translators: {count} is the number of quarantined files that will be deleted.
+msgid "Delete {count} Item Older Than 30 Days?"
+msgid_plural "Delete {count} Items Older Than 30 Days?"
+msgstr[0] "Supprimer {count} élément de plus de 30 jours ?"
+msgstr[1] "Supprimer {count} éléments de plus de 30 jours ?"
+
+msgid "Quarantined files detected more than 30 days ago will be permanently deleted. This action cannot be undone."
+msgstr "Les fichiers en quarantaine détectés il y a plus de 30 jours seront définitivement supprimés. Cette action est irréversible."
+
+msgid "{count} old quarantine entry could not be deleted. It is still listed."
+msgid_plural "{count} old quarantine entries could not be deleted. They are still listed."
+msgstr[0] "{count} ancienne entrée de quarantaine n'a pas pu être supprimée. Elle reste dans la liste."
+msgstr[1] "{count} anciennes entrées de quarantaine n'ont pas pu être supprimées. Elles restent dans la liste."
+
+#. Translators: {count} is the number of quarantined files whose detection time cannot be read reliably, for example from a daylight saving time change.
+msgid "{count} file with an unclear detection time is kept."
+msgid_plural "{count} files with an unclear detection time are kept."
+msgstr[0] "{count} fichier dont l'heure de détection est incertaine est conservé."
+msgstr[1] "{count} fichiers dont l'heure de détection est incertaine sont conservés."
+
+msgid "Update YARA-X rules and scan with them (optional engine)"
+msgstr "Mettre à jour les règles YARA-X et analyser avec elles (moteur facultatif)"
+
+#. Translators: Keep `clamui yara`, the subcommands and the options unchanged; they are CLI syntax.
+msgid ""
+"Usage: clamui yara status\n"
+"       clamui yara update [--tier core|extended|full] [--force]\n"
+"       clamui yara scan [--rules FILE] [--json] PATH..."
+msgstr ""
+"Utilisation : clamui yara status\n"
+"              clamui yara update [--tier core|extended|full] [--force]\n"
+"              clamui yara scan [--rules FILE] [--json] PATH..."
+
+msgid "Checking YARA rules: {done} of {total} files"
+msgstr "Vérification des règles YARA : {done} fichiers sur {total}"
+
+msgid "Rule match (YARA)"
+msgstr "Correspondance de règle (YARA)"
+
+msgid "YARA-X"
+msgstr "YARA-X"
+
+msgid "{count} file matched a YARA rule. Rule matches are indicators, not confirmed malware, and can be false positives. Check each file before you move it to quarantine; Quarantine All leaves them out."
+msgid_plural "{count} files matched a YARA rule. Rule matches are indicators, not confirmed malware, and can be false positives. Check each file before you move it to quarantine; Quarantine All leaves them out."
+msgstr[0] "{count} fichier correspond à une règle YARA. Les correspondances de règles sont des indices, pas des logiciels malveillants confirmés, et peuvent être des faux positifs. Vérifiez chaque fichier avant de le mettre en quarantaine ; « Tout mettre en quarantaine » les ignore."
+msgstr[1] "{count} fichiers correspondent à une règle YARA. Les correspondances de règles sont des indices, pas des logiciels malveillants confirmés, et peuvent être des faux positifs. Vérifiez chaque fichier avant de le mettre en quarantaine ; « Tout mettre en quarantaine » les ignore."
+
+msgid "Core"
+msgstr "Essentiel"
+
+msgid "High-confidence rules with the fewest false positives."
+msgstr "Règles très fiables avec le moins de faux positifs."
+
+msgid "Extended"
+msgstr "Étendu"
+
+msgid "More rules, including some with a higher false-positive rate. Check every match before you act on it."
+msgstr "Plus de règles, dont certaines avec un taux de faux positifs plus élevé. Vérifiez chaque correspondance avant d'agir."
+
+msgid "Full"
+msgstr "Complet"
+
+msgid "All rules, including noisy ones. Expect false positives on ordinary files and check every match before you act on it."
+msgstr "Toutes les règles, y compris les moins fiables. Attendez-vous à des faux positifs sur des fichiers ordinaires et vérifiez chaque correspondance avant d'agir."
+
+msgid "YARA rules are up to date"
+msgstr "Les règles YARA sont à jour"
+
+msgid "Could not update YARA rules: {error}"
+msgstr "Impossible de mettre à jour les règles YARA : {error}"
+
+msgid "Downloading and compiling rules…"
+msgstr "Téléchargement et compilation des règles…"
+
+msgid "Release {release}, {count} rule"
+msgid_plural "Release {release}, {count} rules"
+msgstr[0] "Version {release}, {count} règle"
+msgstr[1] "Version {release}, {count} règles"
+
+msgid "Not downloaded"
+msgstr "Non téléchargé"
+
+msgid "Also scan files with community YARA rules from YARA Forge. Matches appear in the threat list as rule matches and are never moved to quarantine automatically."
+msgstr "Analyser aussi les fichiers avec les règles YARA communautaires de YARA Forge. Les correspondances apparaissent dans la liste des menaces comme correspondances de règles et ne sont jamais mises en quarantaine automatiquement."
+
+msgid "This build of ClamUI does not include the YARA-X engine."
+msgstr "Cette version de ClamUI n'inclut pas le moteur YARA-X."
+
+msgid "Enable YARA-X Rules"
+msgstr "Activer les règles YARA-X"
+
+msgid "The selected rule package is downloaded when you turn this on."
+msgstr "Le paquet de règles sélectionné est téléchargé lorsque vous activez cette option."
+
+msgid "Rule Package"
+msgstr "Paquet de règles"
+
+msgid "Scans you start in ClamUI and device scans use YARA-X. Scheduled scans use ClamAV only."
+msgstr "Les analyses lancées dans ClamUI et les analyses de périphériques utilisent YARA-X. Les analyses planifiées utilisent uniquement ClamAV."
+
+msgid "Rules"
+msgstr "Règles"
+
+msgid "Rules are checked for updates once a week while ClamUI runs."
+msgstr "Tant que ClamUI est ouvert, les mises à jour des règles sont vérifiées une fois par semaine."
+
+msgid "Last checked {date}"
+msgstr "Dernière vérification : {date}"
+
+msgid "{count} rule could not be compiled and is skipped."
+msgid_plural "{count} rules could not be compiled and are skipped."
+msgstr[0] "{count} règle n'a pas pu être compilée et est ignorée."
+msgstr[1] "{count} règles n'ont pas pu être compilées et sont ignorées."
+
+msgid "The release did not publish a checksum, so the download could not be verified."
+msgstr "La version ne publie pas de somme de contrôle : le téléchargement n'a pas pu être vérifié."
+
+msgid "Update Rules Now"
+msgstr "Mettre à jour les règles maintenant"
+
+msgid "Rule packages come from the YARA Forge project, which collects rules from many public repositories. ClamUI downloads them from the YARA Forge releases on GitHub and checks them against the SHA-256 checksum published with each release; they are not part of ClamUI."
+msgstr "Les paquets de règles proviennent du projet YARA Forge, qui rassemble des règles issues de nombreux dépôts publics. ClamUI les télécharge depuis les versions de YARA Forge sur GitHub et les vérifie avec la somme SHA-256 publiée avec chaque version ; ils ne font pas partie de ClamUI."
+
+msgid "Each rule keeps the license of its source, for example the Detection Rule License (DRL) 1.1, CC BY-SA 4.0, BSD or Apache 2.0. The downloaded package names every source with its license, and every rule names its author. If you share rules or matches, credit the authors as their license requires."
+msgstr "Chaque règle conserve la licence de sa source, par exemple la Detection Rule License (DRL) 1.1, CC BY-SA 4.0, BSD ou Apache 2.0. Le paquet téléchargé indique chaque source avec sa licence, et chaque règle indique son auteur. Si vous partagez des règles ou des correspondances, citez les auteurs comme l'exige leur licence."
+
+msgid "Engine: YARA-X {version}"
+msgstr "Moteur : YARA-X {version}"
+
+msgid "About YARA Forge"
+msgstr "À propos de YARA Forge"
+
+msgid "Detection Rule License 1.1"
+msgstr "Detection Rule License 1.1"
+
+#. Translators: YARA is a product name; keep it unchanged.
+msgid ""
+"\n"
+"Left in place: {count} YARA rule match. Check it before you move it to quarantine."
+msgid_plural ""
+"\n"
+"Left in place: {count} YARA rule matches. Check them before you move them to quarantine."
+msgstr[0] ""
+"\n"
+"Laissée en place : {count} correspondance de règle YARA. Vérifiez-la avant de la mettre en quarantaine."
+msgstr[1] ""
+"\n"
+"Laissées en place : {count} correspondances de règles YARA. Vérifiez-les avant de les mettre en quarantaine."
+
+#: desktop/src/pages/SettingsPreferences.tsx:277
+msgid "Start at Login"
+msgstr "Démarrer à la connexion"
+
+#: crates/clamui-core/src/autostart.rs:114
+msgid "Start ClamUI in the system tray when you log in."
+msgstr "Démarrer ClamUI dans la zone de notification à la connexion."
+
+#: desktop/src/pages/SettingsPreferences.tsx:277
+msgid "Start ClamUI when you log in."
+msgstr "Démarrer ClamUI à la connexion."
+
+#: desktop/src/pages/SettingsPreferences.tsx:221
+msgid "Unable to change start at login: {error}"
+msgstr "Impossible de modifier le démarrage à la connexion : {error}"
+
+#: desktop/src/pages/SettingsPreferences.tsx:239
+msgid "Start at login was changed, but the setting could not be saved: {error}"
+msgstr "Le démarrage à la connexion a été modifié, mais le réglage n’a pas pu être enregistré : {error}"
+
+msgid "Add one file to scan it with VirusTotal."
+msgstr "Ajoutez un fichier pour l'analyser avec VirusTotal."
+
+msgid "VirusTotal scans one file at a time. Remove the other targets to use it."
+msgstr "VirusTotal analyse un fichier à la fois. Retirez les autres cibles pour l'utiliser."
+
+msgid "VirusTotal scans files, not folders. Choose one file to use it."
+msgstr "VirusTotal analyse des fichiers, pas des dossiers. Choisissez un fichier pour l'utiliser."
+
+#: desktop/src/scannerSummary.ts:22
+msgid "Using clamscan because the daemon is unavailable"
+msgstr "clamscan est utilisé car le démon est indisponible"

@@ -1,7 +1,11 @@
 use crate::{
     model::{ChoosePathsOptions, ChosenPaths, CloseResult, SavedExport, StartupState},
     notifications::Notifications,
-    policy::{decode_open_target, is_safe_external_url, select_close_action, CloseAction},
+    policy::{
+        decode_open_target, is_safe_external_url, CloseContext, CloseEffect, CloseEvent,
+        CloseIntent, CloseMachine, PromptId,
+    },
+    power_off::{self, CountdownOutcome, Finished, Plan, PowerOff, Refusal},
     restart,
     scan_progress::ScanProgressCoalescer,
     startup_trace::{self, StartupTrace},
@@ -11,7 +15,8 @@ use crate::{
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
 use clamui_core::{
-    common::{path_from_wire, path_to_wire, Context, Event},
+    autostart::AUTOSTART_ARGUMENT,
+    common::{path_from_wire, path_to_wire, sanitize_line, Context, Event},
     dispatch,
     i18n::{translate, translate_plural},
 };
@@ -20,7 +25,7 @@ use serde_json::{json, Value};
 use std::{
     collections::HashMap,
     env,
-    path::{Path, PathBuf},
+    path::Path,
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc, Arc, Condvar, Mutex, OnceLock,
@@ -56,12 +61,19 @@ pub struct AppState {
     active_jobs: RunningJobs,
     scan_progress: Mutex<ScanProgressCoalescer>,
     start_minimized_pending: AtomicBool,
+    /// Started by the login autostart entry: goes to the tray like
+    /// "Start in System Tray", whatever that setting says.
+    autostart_launch: bool,
+    /// The only record of a close under way; see [`close_step`].
+    close_state: Mutex<CloseMachine>,
     /// The hidden main window still waits for its first show (see
     /// [`reveal_startup_window`]). A restart shows its window after handover.
     startup_reveal_pending: AtomicBool,
     /// When the reveal timeout shows the hidden main window, set as it starts.
     reveal_deadline: OnceLock<Instant>,
     tray: Arc<TrayController>,
+    /// Scans armed to shut down the computer when they finish (#216).
+    power_off: Arc<PowerOff>,
     /// Size and maximized state of the main window, saved for the next start.
     window_state: window_state::Tracker,
     monitor: Mutex<Option<clamui_core::platform::MonitorHandle>>,
@@ -246,6 +258,7 @@ pub fn run(arguments: Vec<String>) -> Result<(), String> {
         {
             let state = app.state::<AppState>();
             state.tray.apply_event(&event.event, &event.data);
+            note_device_scan(&state.power_off, &event.event, &event.data);
             state
                 .notifications
                 .dispatch(&state.ctx, app, &event.event, &event.data);
@@ -272,7 +285,7 @@ pub fn run(arguments: Vec<String>) -> Result<(), String> {
         move |event, data| {
             if let Some(app) = slot.lock().expect("app handle poisoned").as_ref() {
                 if event == "quit" {
-                    app.exit(0);
+                    request_tray_quit(app);
                 } else if event == "toggle-window" {
                     toggle_window(app);
                 } else {
@@ -349,6 +362,7 @@ pub fn run(arguments: Vec<String>) -> Result<(), String> {
                 (WindowState::default(), true)
             }
         };
+    let autostart_launch = targets.autostart;
     let state = AppState {
         ctx: ctx.clone(),
         initial: Mutex::new(StartupState {
@@ -369,9 +383,12 @@ pub fn run(arguments: Vec<String>) -> Result<(), String> {
         },
         scan_progress: Mutex::new(ScanProgressCoalescer::new(Duration::from_millis(50))),
         start_minimized_pending: AtomicBool::new(false),
+        autostart_launch,
+        close_state: Mutex::new(CloseMachine::default()),
         startup_reveal_pending: AtomicBool::new(!restarted),
         reveal_deadline: OnceLock::new(),
         tray,
+        power_off: Arc::new(PowerOff::default()),
         // An invalid file is replaced on the next save instead of being
         // reported again on every start.
         window_state: window_state::Tracker::new(saved_window, window_state_invalid),
@@ -382,20 +399,20 @@ pub fn run(arguments: Vec<String>) -> Result<(), String> {
     };
 
     let single_instance = tauri_plugin_single_instance::init(move |app, args, cwd| {
-        let args = forwarded_instance_args(args);
-        let cwd = PathBuf::from(cwd);
-        if let Ok(targets) = parse_startup_targets(&args, &cwd) {
-            if !targets.paths.is_empty() {
+        match second_start(args, Path::new(&cwd)) {
+            SecondStart::Ignore => return,
+            SecondStart::Open(targets) => {
                 let _ = app.emit(
-                        "clamui-event",
-                        json!({
-                            "event": "open-targets",
-                            "data": { "paths": targets.paths, "virustotal": targets.virustotal, "start": true }
-                        }),
-                    );
-                let _ = show_window(app);
+                    "clamui-event",
+                    json!({
+                        "event": "open-targets",
+                        "data": { "paths": targets.paths, "virustotal": targets.virustotal, "start": true }
+                    }),
+                );
             }
+            SecondStart::Show => {}
         }
+        let _ = show_window(app);
     });
     let builder = tauri::Builder::default();
     let (builder, deferred_single_instance) = if restarted {
@@ -431,7 +448,10 @@ pub fn run(arguments: Vec<String>) -> Result<(), String> {
             app_close,
             app_restart,
             startup_state,
-            show_window_menu
+            show_window_menu,
+            power_off_after_scan,
+            power_off_countdown_shown,
+            cancel_power_off
         ])
         .on_window_event(|window, event| match event {
             WindowEvent::Resized(size) if window.label() == "main" => {
@@ -444,7 +464,7 @@ pub fn run(arguments: Vec<String>) -> Result<(), String> {
             }
             WindowEvent::CloseRequested { api, .. } => {
                 api.prevent_close();
-                let _ = request_close(window.app_handle(), None, false);
+                let _ = request_close(window.app_handle(), None, None, false);
             }
             WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) => {
                 let paths = paths.iter().map(|path| path_to_wire(path)).collect::<Vec<_>>();
@@ -576,11 +596,11 @@ fn activate_replacement(
         gtk::gio::ApplicationFlags::empty(),
     );
     let gtk_window = window.gtk_window().map_err(|error| error.to_string())?;
-    let window_for_activation = gtk_window.downgrade();
+    // A second start reaches this name without arguments. Show the window the
+    // same way the tray does, also when it is hidden there.
+    let app_for_activation = app.clone();
     activation.connect_activate(move |_| {
-        if let Some(window) = window_for_activation.upgrade() {
-            window.present();
-        }
+        let _ = show_window(&app_for_activation);
     });
     activation
         .register(gtk::gio::Cancellable::NONE)
@@ -600,8 +620,17 @@ fn initialize_runtime(
 ) {
     *app_slot.lock().expect("app handle poisoned") = Some(app.clone());
     let state = app.state::<AppState>();
+    if std::env::var_os("APPIMAGE").is_some() {
+        let ctx = state.ctx.clone();
+        drop(tauri::async_runtime::spawn_blocking(move || {
+            if let Err(error) = clamui_core::scheduler::rebind_appimage_schedule(&ctx) {
+                let _ = clamui_core::logs::write_debug(&ctx, "WARNING", "scheduler", &error);
+            }
+        }));
+    }
     crate::accent_color::init(app.clone(), state.ctx.clone());
     trace.mark("accent color initialised");
+    crate::appearance_watch::init(app.clone(), state.ctx.clone());
     let _ = clamui_core::logs::write_debug(
         &state.ctx,
         "INFO",
@@ -645,7 +674,7 @@ fn initialize_runtime(
     state.start_minimized_pending.store(
         // After a restart the user is looking at the window that asked
         // for it; do not hide it in the tray.
-        start_minimized && startup.paths.is_empty() && !restarted,
+        (start_minimized || state.autostart_launch) && startup.paths.is_empty() && !restarted,
         Ordering::Release,
     );
     apply_start_minimize(app);
@@ -710,6 +739,9 @@ async fn request(
     args: Value,
 ) -> Result<Value, String> {
     app.state::<Arc<StartupTrace>>().note_request(&action);
+    // Declared before the job guard, so it is dropped after it: the scan's job
+    // is gone when a confirmed close is carried out.
+    let _scan_end = ScanEndNotice((action == "scanner.scan").then(|| app.clone()));
     let _operation = state.active_jobs.register(action.clone())?;
     let progress_registration = if action == "scanner.scan" {
         match args.get("id").and_then(Value::as_str) {
@@ -724,12 +756,84 @@ async fn request(
     } else {
         None
     };
+    let power_off_scan = if action == "scanner.scan" {
+        args.get("id")
+            .and_then(Value::as_str)
+            .filter(|id| state.power_off.scan_started(id))
+            .map(str::to_owned)
+    } else {
+        None
+    };
+    // Before the core sees the cancel, so a scan that still returns a regular
+    // result never powers off. Logged only after the core has the cancel.
+    let disarmed = if action == "scanner.cancel" {
+        args.get("id")
+            .and_then(Value::as_str)
+            .filter(|id| state.power_off.scan_cancelled(id))
+            .map(sanitize_line)
+    } else {
+        None
+    };
     let ctx = state.ctx.clone();
     let action_for_work = action.clone();
-    let result =
-        tauri::async_runtime::spawn_blocking(move || dispatch(&ctx, &action_for_work, args))
-            .await
-            .map_err(|error| format!("operation task failed: {error}"));
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let result = dispatch(&ctx, &action_for_work, args);
+        if let Some(id) = disarmed {
+            power_off_log(
+                &ctx,
+                "INFO",
+                &format!("scan {id} cancelled; the computer stays on"),
+            );
+        }
+        result
+    })
+    .await
+    .map_err(|error| format!("operation task failed: {error}"));
+    if let Some(scan_id) = power_off_scan {
+        let finished = match &result {
+            Ok(Ok(value)) => Some(value),
+            _ => None,
+        };
+        match (state.power_off.scan_finished(&scan_id, finished), finished) {
+            // Only with a result, which the core saved to the history.
+            (Finished::PowerOff { plan, generation }, Some(result)) => {
+                power_off_after(app.clone(), plan, generation, result.clone());
+            }
+            (Finished::Nothing, _) => {}
+            (Finished::Busy, _) => {
+                power_off_log(
+                    &state.ctx,
+                    "WARNING",
+                    "another scan runs or started meanwhile; the computer stays on",
+                );
+                emit_power_off(
+                    &app,
+                    "power-off-skipped",
+                    json!({ "id": scan_id, "reason": "busy" }),
+                );
+            }
+            (Finished::Unsaved, _) => {
+                power_off_log(
+                    &state.ctx,
+                    "WARNING",
+                    "the scan result was not saved; the computer stays on",
+                );
+                emit_power_off(
+                    &app,
+                    "power-off-skipped",
+                    json!({ "id": scan_id, "reason": "unsaved" }),
+                );
+            }
+            _ => {
+                power_off_log(
+                    &state.ctx,
+                    "WARNING",
+                    "scan did not finish regularly; the computer stays on",
+                );
+                emit_power_off(&app, "power-off-skipped", json!({ "id": scan_id }));
+            }
+        }
+    }
     if action.starts_with("scanner.") || action.starts_with("updater.") {
         // A rejected duplicate leaves the running job alone; only work whose
         // core job is gone without a completion event leaves the tray.
@@ -751,6 +855,231 @@ async fn request(
         sync_profiles(&state.ctx, &state.tray);
     }
     Ok(value)
+}
+
+/// Arms or disarms "Shut down when the scan finishes" for one running scan.
+/// Arming first asks logind whether this session may power off unattended,
+/// so a refusal shows up now and not after a night of scanning.
+#[tauri::command]
+async fn power_off_after_scan(
+    state: State<'_, AppState>,
+    id: String,
+    enabled: bool,
+    quarantine: bool,
+) -> Result<(), Refusal> {
+    if id.is_empty() || id.len() > 128 {
+        return Err(Refusal::NotRunning);
+    }
+    let id_label = sanitize_line(&id);
+    let result = if enabled {
+        match power_off::can_power_off().await {
+            Ok(()) => state.power_off.set_plan(&id, Some(Plan { quarantine })),
+            Err(refusal) => Err(refusal),
+        }
+    } else {
+        state.power_off.set_plan(&id, None)
+    };
+    match &result {
+        Ok(()) if enabled => power_off_log(
+            &state.ctx,
+            "INFO",
+            &format!("shutdown armed for {id_label} (quarantine: {quarantine})"),
+        ),
+        Ok(()) => power_off_log(
+            &state.ctx,
+            "INFO",
+            &format!("shutdown disarmed for {id_label}"),
+        ),
+        Err(refusal) => power_off_log(
+            &state.ctx,
+            "WARNING",
+            &format!("shutdown for {id_label} refused: {refusal:?}"),
+        ),
+    }
+    result
+}
+
+/// The dialog confirms that it shows this countdown and its cancel button.
+/// The runtime counts down only after this.
+#[tauri::command]
+fn power_off_countdown_shown(state: State<'_, AppState>, generation: u64) -> bool {
+    state.power_off.shown(generation)
+}
+
+/// Cancels the countdown the dialog shows. Returns whether it was still
+/// running.
+#[tauri::command]
+fn cancel_power_off(state: State<'_, AppState>, generation: u64) -> bool {
+    let cancelled = state.power_off.cancel(generation);
+    if cancelled {
+        power_off_log(&state.ctx, "INFO", "shutdown countdown cancelled");
+    }
+    cancelled
+}
+
+/// Device scans start in the core and never pass `request`, so the shutdown
+/// learns about them from their events.
+fn note_device_scan(power_off: &PowerOff, event: &str, data: &Value) {
+    let Some(id) = data.get("id").and_then(Value::as_str) else {
+        return;
+    };
+    match event {
+        "device-scan-start" => power_off.device_scan_started(id),
+        "device-scan-complete" => power_off.device_scan_finished(id),
+        _ => {}
+    }
+}
+
+fn power_off_log(ctx: &Context, level: &str, message: &str) {
+    let _ = clamui_core::logs::write_debug(ctx, level, "power-off", message);
+}
+
+fn emit_power_off(app: &AppHandle, event: &str, data: Value) {
+    let _ = app.emit("clamui-event", json!({ "event": event, "data": data }));
+}
+
+/// Moves the threats of a finished scan to quarantine, then counts down and
+/// powers off unless the user cancels.
+fn power_off_after(app: AppHandle, plan: Plan, generation: u64, result: Value) {
+    thread::spawn(move || {
+        let state = app.state::<AppState>();
+        let (quarantined, quarantine_failed) = if plan.quarantine {
+            quarantine_threats(&state.ctx, &result)
+        } else {
+            (0, 0)
+        };
+        let dry_run = power_off::dry_run();
+        power_off_log(
+            &state.ctx,
+            "INFO",
+            &format!(
+                "scan finished; shutdown in {}s (quarantined {quarantined}, failed {quarantine_failed}, dry run: {dry_run})",
+                power_off::COUNTDOWN_SECONDS
+            ),
+        );
+        // Nobody could cancel a countdown in a window that cannot be shown.
+        let outcome = if let Err(error) = reveal_window(&app) {
+            state.power_off.cancel(generation);
+            power_off_log(
+                &state.ctx,
+                "WARNING",
+                &format!(
+                    "window could not be shown: {}; the computer stays on",
+                    sanitize_line(&error)
+                ),
+            );
+            CountdownOutcome::NotShown
+        } else {
+            power_off::run_countdown(
+                &state.power_off,
+                generation,
+                power_off::COUNTDOWN_SECONDS,
+                |remaining| {
+                    emit_power_off(
+                        &app,
+                        "power-off-countdown",
+                        json!({
+                            "generation": generation,
+                            "remaining": remaining,
+                            "total": power_off::COUNTDOWN_SECONDS,
+                            "quarantined": quarantined,
+                            "quarantine_failed": quarantine_failed,
+                            "dry_run": dry_run,
+                        }),
+                    );
+                },
+                thread::sleep,
+                || {
+                    if dry_run {
+                        Ok(None)
+                    } else {
+                        let manager = tauri::async_runtime::block_on(power_off::connect())?;
+                        // Logged here, because writing the log can take a while
+                        // and the countdown can still be cancelled now.
+                        power_off_log(&state.ctx, "INFO", "requesting power-off from logind");
+                        Ok(Some(manager))
+                    }
+                },
+                |manager| match manager {
+                    None => {
+                        power_off_log(&state.ctx, "INFO", "dry run: would power off now");
+                        Ok(())
+                    }
+                    Some(manager) => tauri::async_runtime::block_on(power_off::power_off(manager)),
+                },
+            )
+        };
+        match outcome {
+            CountdownOutcome::Cancelled => emit_power_off(
+                &app,
+                "power-off-cancelled",
+                json!({ "generation": generation }),
+            ),
+            CountdownOutcome::NotShown => {
+                power_off_log(
+                    &state.ctx,
+                    "WARNING",
+                    "the countdown was not shown; the computer stays on",
+                );
+                emit_power_off(
+                    &app,
+                    "power-off-not-shown",
+                    json!({ "generation": generation }),
+                );
+            }
+            CountdownOutcome::PoweredOff => emit_power_off(
+                &app,
+                "power-off-started",
+                json!({ "generation": generation, "dry_run": dry_run }),
+            ),
+            CountdownOutcome::Failed(refusal) => {
+                power_off_log(
+                    &state.ctx,
+                    "WARNING",
+                    &format!("power-off refused: {refusal:?}"),
+                );
+                emit_power_off(
+                    &app,
+                    "power-off-failed",
+                    json!({ "generation": generation, "error": refusal }),
+                );
+            }
+        }
+    });
+}
+
+/// Quarantines every ClamAV threat of a scan result; YARA-X rule matches stay
+/// for review. Returns (moved, failed).
+fn quarantine_threats(ctx: &Context, result: &Value) -> (u64, u64) {
+    let mut moved = 0;
+    let mut failed = 0;
+    for threat in result
+        .get("threat_details")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|threat| !clamui_core::scanner::is_rule_match(threat))
+    {
+        let (Some(path), Some(threat_name)) = (
+            threat.get("file_path").and_then(Value::as_str),
+            threat.get("threat_name").and_then(Value::as_str),
+        ) else {
+            failed += 1;
+            continue;
+        };
+        let response = dispatch(
+            ctx,
+            "quarantine.quarantine",
+            json!({ "path": path, "threat_name": threat_name }),
+        );
+        match response {
+            Ok(value) if value.get("status").and_then(Value::as_str) == Some("success") => {
+                moved += 1;
+            }
+            _ => failed += 1,
+        }
+    }
+    (moved, failed)
 }
 
 #[tauri::command]
@@ -929,55 +1258,136 @@ async fn open_path(state: State<'_, AppState>, path: String) -> Result<(), Strin
 fn app_close(
     app: AppHandle,
     choice: Option<String>,
+    prompt: Option<PromptId>,
     remember: Option<bool>,
 ) -> Result<CloseResult, String> {
-    request_close(&app, choice.as_deref(), remember.unwrap_or(false))
+    request_close(&app, choice.as_deref(), prompt, remember.unwrap_or(false))
 }
 
 fn request_close(
     app: &AppHandle,
     requested: Option<&str>,
+    prompt: Option<PromptId>,
     remember: bool,
 ) -> Result<CloseResult, String> {
-    if requested == Some("cancel") {
-        return Ok(CloseResult {
-            action: "prompt".into(),
-        });
-    }
+    let answer = || prompt.ok_or_else(|| "this close answer needs its prompt".to_owned());
+    let event = match requested {
+        None => CloseEvent::Window,
+        Some("quit-request") => CloseEvent::Quit,
+        Some("confirm") => CloseEvent::Confirm(answer()?),
+        Some("dismiss") => CloseEvent::Dismiss(answer()?),
+        Some("abort") => CloseEvent::Abort(answer()?),
+        Some(choice @ ("minimize" | "quit")) => CloseEvent::Choice(choice, answer()?),
+        Some(_) => return Err("invalid close choice".into()),
+    };
+    let effect = close_step(app, event, remember)?;
+    Ok(CloseResult {
+        action: match effect {
+            CloseEffect::Prompt { .. } => "prompt",
+            CloseEffect::Hide => "hide",
+            CloseEffect::Quit => "quit",
+            CloseEffect::Confirmed { .. } | CloseEffect::Wait => "wait",
+            CloseEffect::Stale => "stale",
+            CloseEffect::Expired | CloseEffect::Nothing => "none",
+        }
+        .into(),
+    })
+}
+
+/// Moves the close state one step and carries out what that step decided.
+/// The step runs under the state's lock, so two close requests, or a close
+/// request and a scan's end, cannot interleave.
+fn close_transition(app: &AppHandle, event: CloseEvent<'_>) -> Result<CloseEffect, String> {
+    close_step(app, event, false)
+}
+
+/// `close_transition`, and with `remember` a choice is saved as the close
+/// behaviour, but only if it answers the open prompt. The check, the save and
+/// the step share one lock, and the save comes before a quit ends the
+/// process; a failed save leaves the prompt open.
+fn close_step(
+    app: &AppHandle,
+    event: CloseEvent<'_>,
+    remember: bool,
+) -> Result<CloseEffect, String> {
     let state = app.state::<AppState>();
-    let settings = state.ctx.settings()?;
-    let action = select_close_action(
-        state.scan_active(),
-        state.tray.available(),
-        settings.get("close_behavior").and_then(Value::as_str),
-        requested,
-    )?;
-    if remember && matches!(requested, Some("minimize") | Some("quit")) {
-        state
-            .ctx
-            .update_settings(json!({ "close_behavior": requested }))?;
-    }
-    match action {
-        CloseAction::Hide => {
+    // Unreadable settings fall back to the defaults, so a scan's end or a
+    // deadline still moves the close state.
+    let settings = state.ctx.settings().unwrap_or(Value::Null);
+    let effect = {
+        let mut machine = state.close_state.lock().expect("close state poisoned");
+        if let (true, CloseEvent::Choice(choice, id)) = (remember, event) {
+            if machine.is_open(id) {
+                state
+                    .ctx
+                    .update_settings(json!({ "close_behavior": choice }))?;
+            }
+        }
+        machine.step(
+            event,
+            CloseContext {
+                scan_active: state.scan_active(),
+                tray_available: state.tray.available(),
+                configured: settings.get("close_behavior").and_then(Value::as_str),
+            },
+        )?
+    };
+    match effect {
+        CloseEffect::Hide => {
             if let Some(window) = app.get_webview_window("main") {
                 window.hide().map_err(|error| error.to_string())?;
             }
             persist_window_state_later(app);
-            Ok(CloseResult {
-                action: "hide".into(),
-            })
         }
-        CloseAction::Quit => {
-            app.exit(0);
-            Ok(CloseResult {
-                action: "quit".into(),
-            })
+        CloseEffect::Quit => app.exit(0),
+        CloseEffect::Prompt { intent, id } => {
+            if intent == CloseIntent::Quit {
+                // The window may be hidden in the tray.
+                let _ = reveal_window(app);
+            }
+            let intent = match intent {
+                CloseIntent::Close => "close",
+                CloseIntent::Quit => "quit",
+            };
+            app.emit(
+                "clamui-event",
+                json!({ "event": "close-requested", "data": { "scan_active": state.scan_active(), "tray_available": state.tray.available(), "intent": intent, "prompt": id, "request": if event == CloseEvent::Quit { "quit" } else { "window" } } }),
+            )
+            .map_err(|error| error.to_string())?;
         }
-        CloseAction::Prompt => {
-            app.emit("clamui-event", json!({ "event": "close-requested", "data": { "scan_active": state.scan_active(), "tray_available": state.tray.available() } })).map_err(|error| error.to_string())?;
-            Ok(CloseResult {
-                action: "prompt".into(),
-            })
+        CloseEffect::Confirmed { id, until } => {
+            let app = app.clone();
+            std::thread::spawn(move || {
+                // A late report changes nothing: a scan's end checks `until`
+                // itself.
+                std::thread::sleep(until.saturating_duration_since(std::time::Instant::now()));
+                let _ = close_transition(&app, CloseEvent::Expire(id));
+            });
+        }
+        CloseEffect::Expired => {
+            app.emit(
+                "clamui-event",
+                json!({ "event": "close-expired", "data": {} }),
+            )
+            .map_err(|error| error.to_string())?;
+        }
+        CloseEffect::Wait | CloseEffect::Stale | CloseEffect::Nothing => {}
+    }
+    Ok(effect)
+}
+
+/// Quit from the tray: asks first while a scan runs, otherwise quits at once.
+fn request_tray_quit(app: &AppHandle) {
+    let _ = close_transition(app, CloseEvent::Quit);
+}
+
+/// Tells the close state that a scan request returned, once its job is gone.
+struct ScanEndNotice(Option<AppHandle>);
+
+impl Drop for ScanEndNotice {
+    fn drop(&mut self) {
+        if let Some(app) = self.0.take() {
+            let _ = close_transition(&app, CloseEvent::ScanEnded);
         }
     }
 }
@@ -1132,10 +1542,30 @@ fn forwarded_instance_args(args: Vec<String>) -> Vec<String> {
     args.into_iter().skip(1).collect()
 }
 
-#[derive(Default)]
+/// What a second start asks of the running instance. A second start brings
+/// the window up and opens its targets; the login autostart entry finding
+/// ClamUI already running changes nothing.
+#[derive(Debug, PartialEq)]
+enum SecondStart {
+    Show,
+    Open(Targets),
+    Ignore,
+}
+
+fn second_start(args: Vec<String>, cwd: &Path) -> SecondStart {
+    match parse_startup_targets(&forwarded_instance_args(args), cwd) {
+        Ok(targets) if !targets.paths.is_empty() => SecondStart::Open(targets),
+        Ok(targets) if targets.autostart => SecondStart::Ignore,
+        _ => SecondStart::Show,
+    }
+}
+
+#[derive(Debug, Default, PartialEq)]
 struct Targets {
     paths: Vec<String>,
     virustotal: bool,
+    /// Launched by the login autostart entry ([`AUTOSTART_ARGUMENT`]).
+    autostart: bool,
 }
 
 fn parse_startup_targets(args: &[String], cwd: &Path) -> Result<Targets, String> {
@@ -1144,6 +1574,10 @@ fn parse_startup_targets(args: &[String], cwd: &Path) -> Result<Targets, String>
     for (index, argument) in args.iter().enumerate() {
         if !positional_only && argument == "--virustotal" {
             targets.virustotal = true;
+            continue;
+        }
+        if !positional_only && argument == AUTOSTART_ARGUMENT {
+            targets.autostart = true;
             continue;
         }
         if !positional_only && (argument == "--" || (index == 0 && argument == "--open")) {
@@ -1261,7 +1695,22 @@ fn show_window(app: &AppHandle) -> Result<(), String> {
         .get_webview_window("main")
         .ok_or_else(|| "main window is unavailable".to_owned())?;
     window.show().map_err(|error| error.to_string())?;
+    // A second launch or the tray must also bring back a minimized window.
+    window.unminimize().map_err(|error| error.to_string())?;
     window.set_focus().map_err(|error| error.to_string())
+}
+
+/// Brings the window up for the shutdown countdown, also from minimized.
+/// Focus is only a wish: Wayland may refuse it while the window shows.
+fn reveal_window(app: &AppHandle) -> Result<(), String> {
+    let window = app
+        .get_webview_window("main")
+        .ok_or_else(|| "main window is unavailable".to_owned())?;
+    if show_window(app).is_err() {
+        // Shown without focus is enough; only a failed show is an error.
+        window.show().map_err(|error| error.to_string())?;
+    }
+    window.unminimize().map_err(|error| error.to_string())
 }
 
 fn toggle_window(app: &AppHandle) {
@@ -1281,6 +1730,23 @@ fn toggle_window(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn device_scan_events_reach_the_shutdown() {
+        let power_off = PowerOff::default();
+        let clean = json!({ "status": "clean" });
+        let finish = |power_off: &PowerOff| {
+            power_off.scan_started("scan");
+            power_off.set_plan("scan", Some(Plan::default())).unwrap();
+            power_off.scan_finished("scan", Some(&clean))
+        };
+        let data = json!({ "id": "device" });
+        note_device_scan(&power_off, "device-scan-start", &data);
+        note_device_scan(&power_off, "scan-complete", &data);
+        assert_eq!(finish(&power_off), Finished::Busy);
+        note_device_scan(&power_off, "device-scan-complete", &data);
+        assert!(matches!(finish(&power_off), Finished::PowerOff { .. }));
+    }
 
     #[test]
     fn the_accent_wait_ends_before_the_reveal_timeout() {
@@ -1332,6 +1798,55 @@ mod tests {
             parse_startup_targets(&["/a".into(), "file:///b%20c".into()], Path::new("/")).unwrap();
         assert_eq!(parsed.paths, vec!["/a", "/b c"]);
         assert!(!parsed.virustotal);
+    }
+
+    #[test]
+    fn second_start_without_arguments_shows_the_window() {
+        assert_eq!(
+            second_start(vec!["clamui".into()], Path::new("/")),
+            SecondStart::Show
+        );
+        assert_eq!(
+            second_start(vec!["clamui".into(), "--virustotal".into()], Path::new("/")),
+            SecondStart::Show
+        );
+        assert_eq!(
+            second_start(vec!["clamui".into(), "/a".into()], Path::new("/")),
+            SecondStart::Open(Targets {
+                paths: vec!["/a".into()],
+                virustotal: false,
+                autostart: false,
+            })
+        );
+    }
+
+    #[test]
+    fn autostart_launches_are_flagged_and_leave_a_running_instance_alone() {
+        let parsed = parse_startup_targets(&[AUTOSTART_ARGUMENT.into()], Path::new("/")).unwrap();
+        assert!(parsed.autostart);
+        assert!(parsed.paths.is_empty());
+        assert_eq!(
+            second_start(
+                vec!["clamui".into(), AUTOSTART_ARGUMENT.into()],
+                Path::new("/")
+            ),
+            SecondStart::Ignore
+        );
+        // Targets still open, and after "--" the flag is a file name.
+        assert!(matches!(
+            second_start(
+                vec!["clamui".into(), AUTOSTART_ARGUMENT.into(), "/a".into()],
+                Path::new("/")
+            ),
+            SecondStart::Open(_)
+        ));
+        let literal = parse_startup_targets(
+            &["--".into(), AUTOSTART_ARGUMENT.into()],
+            Path::new("/owned"),
+        )
+        .unwrap();
+        assert!(!literal.autostart);
+        assert_eq!(literal.paths, vec!["/owned/--autostart"]);
     }
 
     #[test]

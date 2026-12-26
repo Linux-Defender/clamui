@@ -173,6 +173,42 @@ ClamUI is in Arch Linux's official [extra repository](https://archlinux.org/pack
 sudo pacman -S clamui
 ```
 
+## NixOS
+
+On NixOS the system configuration owns ClamAV, so ClamUI leaves it alone:
+
+- **Preferences → Database, Scanner, On-Access** show `/etc/clamav` read-only with a *Managed by NixOS* note. Change `services.clamav.updater.settings` (freshclam) or `services.clamav.daemon.settings` (clamd and on-access) instead, then run `nixos-rebuild switch`.
+- The files in `/etc/clamav` are symlinks into the Nix store. ClamUI reads them directly; its root helper does not follow symlinks and is not needed for them.
+- Privileged checks (database update, firewall audit, network connections) use the tools from `/run/current-system/sw/bin` and only accept them when they resolve to root-owned links into the Nix store.
+- ClamUI offers no helper installation and no `.deb` or `.rpm`. The helper and its polkit policy come from the ClamUI NixOS module (`programs.clamui.enable`). ClamUI runs only the helper at the Nix store path it was built with.
+- The same applies to the Flatpak on a NixOS host.
+
+The repository is a flake for `x86_64-linux` and `aarch64-linux`. Add it as an input and enable the module:
+
+```nix title="flake.nix"
+{
+  inputs.clamui.url = "github:linx-systems/clamui";
+
+  outputs = { nixpkgs, clamui, ... }: {
+    nixosConfigurations.myhost = nixpkgs.lib.nixosSystem {
+      modules = [
+        ./configuration.nix
+        clamui.nixosModules.default
+        {
+          programs.clamui.enable = true;
+          # NixOS 26.11 and later only; drop this line on older releases
+          security.polkit.enablePkexecWrapper = true;
+          services.clamav.daemon.enable = true;
+          services.clamav.updater.enable = true;
+        }
+      ];
+    };
+  };
+}
+```
+
+The module enables polkit. ClamUI runs its helper through the setuid `pkexec` wrapper, which NixOS 26.11 and later only install with `security.polkit.enablePkexecWrapper` (GNOME and some other desktops turn it on already); without it, the module prints a warning. With Home Manager, `clamui.homeManagerModules.default` installs only the app; the helper still needs the NixOS module.
+
 ## AppImage
 
 <Versioned>
@@ -190,9 +226,20 @@ AppImages exist for x86_64 and, in releases after 0.6.2, aarch64 (64-bit ARM).
 
 ## Snap (preview)
 
-Not in the Snap Store yet. `snap/snapcraft.yaml` builds a classic-confinement snap for amd64 and arm64; CI uploads it as the `snap-<arch>` workflow artifact. Classic confinement is needed because ClamUI runs host ClamAV, edits host configuration through pkexec, and manages user systemd timers.
+ClamUI is not in the Snap Store. Releases after 0.6.2 attach classic-confinement snaps for amd64 and arm64, built from `snap/snapcraft.yaml`. Classic confinement is needed because ClamUI runs host ClamAV, edits host configuration through pkexec, and manages user systemd timers.
 
-```bash title="Install a locally built snap"
+Download the `.snap` for your architecture and `SHA256SUMS` from the same [release](https://github.com/linx-systems/clamui/releases) into an empty folder, then install it from there. The install only runs if the checksum of that exact file matches:
+
+```bash title="Install a snap from a release"
+ARCH="$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')"   # amd64 or arm64
+SNAP="$(ls clamui_*_"${ARCH}".snap)"
+grep -F "  ${SNAP}" SHA256SUMS | sha256sum -c - \
+  && sudo snap install --dangerous --classic "./${SNAP}"
+```
+
+`--dangerous` is required because the file carries no Snap Store signature, which is why the checksum comes first. A snap installed from a file gets no automatic updates: install the next release's snap the same way.
+
+```bash title="Build and install a snap yourself"
 snapcraft pack                      # from the repository root
 sudo snap install --dangerous --classic ./clamui_*_amd64.snap
 ```
@@ -221,6 +268,7 @@ Source builds are not signed release artifacts. See [privileged helper](#privile
 | Debian packages | Included as the companion `.deb` |
 | Fedora | [Helper RPM](#fedora-helper-rpm) |
 | Arch Linux | Included in the [official package](#arch-linux) |
+| NixOS | The [NixOS module](#nixos) (`programs.clamui.enable`) |
 | Flathub, AppImage, source on Debian-family or Fedora | Click **Install Helper** when ClamUI offers it |
 | Snap on non-Debian hosts | `sudo clamui install-privileged-helper` |
 | Source build on a mutable host | Build and install it locally (below) |
@@ -245,7 +293,7 @@ After installing, click **Save** in the Preferences header to retry pending chan
 
 ## Verify downloads
 
-Release `.deb` and `.rpm` assets carry GitHub build provenance. With GitHub CLI 2.49 or newer:
+Release `.deb` and `.rpm` assets carry GitHub build provenance; in releases after 0.6.2, so do all other release files except the SBOM. With GitHub CLI 2.49 or newer:
 
 <Versioned>
 

@@ -1,4 +1,4 @@
-# Accessibility check (axe-core)
+# Accessibility and UI flow checks
 
 `bun run a11y` (from `desktop/a11y/`) builds the real frontend with a mocked native
 bridge and runs [axe-core](https://github.com/dequelabs/axe-core) on it in
@@ -22,16 +22,28 @@ How it works:
 - `a11y/axe.mjs` serves the build, opens each page and dialog and runs axe in
   light and dark mode.
 
-## Covered
+## UI flows
+
+`bun run flows` (from `desktop/a11y/`) uses the same build and drives the paths a
+user depends on with Playwright: a scan with its result, a failed and a
+cancelled scan, restoring and deleting a quarantine entry, a database update and
+its failure, saving preferences (direct, with authorization, partly applied) and
+saving the VirusTotal key without it showing up in the page. Each check can make
+single native requests answer differently through `window.__mockOverrides` and
+reads the requests the page sent from `window.__ipcCalls`. CI runs it after the
+axe check.
+
+## Covered by axe
 
 Dashboard, Scan, Database, Logs, Components, Quarantine, Statistics, Audit,
 Network, Results, Profiles, all Preferences categories, a finished scan with its
-Results page (one threat), the New Profile dialog, the About dialog and the
-privileged helper onboarding dialog.
+Results page (one threat), the New Profile dialog, the About dialog, the
+privileged helper onboarding dialog and the notice that replaces it on hosts
+where ClamUI cannot install the helper.
 
 ## Not covered
 
-- Real data and error states. Pages show the sample data of `mock-ipc.ts`:
+- Real data and error states (the UI flows cover a few failures). Pages show the sample data of `mock-ipc.ts`:
   one scan, one quarantine entry, one profile, no long lists, no failures.
 - Dialogs and notices that need a native event or a failing operation: close
   and quit prompts, restart notices, configuration recovery, the helper trust

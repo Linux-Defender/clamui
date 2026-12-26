@@ -1,14 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
-import { navigate, notify, onEvent, request } from "../api";
+import { navigate, notify, onEvent, request, errorMessage } from "../api";
 import { Icon } from "../Icon";
 import { _, scanStatusLabel } from "../i18n";
 
 import { parseLatestScan, type LatestScan } from "../scanHistory";
 import { useActivityRefresh } from "./useActivityRefresh";
 
-function readableError(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 export function ScanOverview({ available, databaseAvailable, scanning, result, active = true, onQuickScan }: {
   available?: boolean;
@@ -41,7 +38,7 @@ export function ScanOverview({ available, databaseAvailable, scanning, result, a
     }).then((unlisten) => {
       if (listening) dispose = unlisten;
       else unlisten();
-    }).catch((listenError: unknown) => notify(_("Scan overview updates are unavailable: {error}", { error: readableError(listenError) }), "warning"));
+    }).catch((listenError: unknown) => notify(_("Scan overview updates are unavailable: {error}", { error: errorMessage(listenError) }), "warning"));
     return () => {
       listening = false;
       dispose?.();
@@ -66,7 +63,8 @@ export function ScanOverview({ available, databaseAvailable, scanning, result, a
         <h2 id="overview-status">{scanning ? _("Scan in Progress") : loading ? _("Loading…") : ready ? _("Scanner available") : _("Scanner unavailable")}</h2>
         <p>{databaseAvailable === false ? _("Update the database before starting a scan.") : _("Scan files and folders with ClamAV.")}</p>
       </div>
-      <button className="button primary dashboard-quick-scan" onClick={onQuickScan} disabled={scanning || !ready}><Icon name="bolt" />{_("Quick Scan")}</button>
+      {/* Same rule as the header's Quick Scan: only a running scan blocks it. The Scan page explains a missing scanner or database. */}
+      <button className="button primary dashboard-quick-scan" onClick={onQuickScan} disabled={scanning}><Icon name="bolt" />{_("Quick Scan")}</button>
     </section>
     <dl className="dashboard-metrics">
       <div><dt>{_("Last scanned")}</dt><dd>{lastScan}</dd></div>

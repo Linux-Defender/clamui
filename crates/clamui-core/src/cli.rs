@@ -1,8 +1,18 @@
 use serde_json::{json, Value};
-use std::{ffi::OsStr, fs, path::Path, time::Instant};
+use std::{
+    ffi::OsStr,
+    fs,
+    io::{self, Write},
+    os::unix::ffi::OsStrExt,
+    path::Path,
+    time::Instant,
+};
 
 use crate::{
-    common::{atomic_write, expand_path, parse_naive_timestamp, parse_rfc3339, sanitize_line},
+    common::{
+        atomic_write, expand_path, parse_naive_timestamp, parse_rfc3339, path_to_wire,
+        sanitize_line,
+    },
     dispatch,
     headless::HeadlessContext,
     i18n, Context,
@@ -18,8 +28,31 @@ pub fn is_cli(args: &[impl AsRef<OsStr>]) -> bool {
     is_cli_in(args, Path::new("."))
 }
 
+#[derive(Clone, Copy)]
+enum GlobalOption {
+    Json,
+    Verbose,
+}
+
+fn global_option(argument: &OsStr) -> Option<GlobalOption> {
+    match argument.to_str()? {
+        "--json" => Some(GlobalOption::Json),
+        "--verbose" | "-v" => Some(GlobalOption::Verbose),
+        _ => None,
+    }
+}
+
+fn command_index(args: &[impl AsRef<OsStr>]) -> usize {
+    args.iter()
+        .take_while(|argument| global_option(argument.as_ref()).is_some())
+        .count()
+}
+
 fn is_cli_in(args: &[impl AsRef<OsStr>], cwd: &Path) -> bool {
-    match args.first().and_then(|argument| argument.as_ref().to_str()) {
+    match args
+        .get(command_index(args))
+        .and_then(|argument| argument.as_ref().to_str())
+    {
         Some("--help" | "-h" | "--version" | "-V") => true,
         Some(
             command @ ("scan"
@@ -28,30 +61,73 @@ fn is_cli_in(args: &[impl AsRef<OsStr>], cwd: &Path) -> bool {
             | "status"
             | "history"
             | "help"
-            | "install-privileged-helper"),
+            | "install-privileged-helper"
+            | "yara"),
         ) => args.len() > 1 || !cwd.join(command).exists(),
         _ => false,
     }
 }
 
+/// Runs the headless CLI from native arguments, preserving scan paths.
+pub fn run_os(args: &[impl AsRef<OsStr>]) -> i32 {
+    let index = command_index(args);
+    if args
+        .get(index)
+        .is_some_and(|argument| argument.as_ref() == "scan")
+    {
+        let scan_args = args[..index]
+            .iter()
+            .chain(&args[index + 1..])
+            .map(AsRef::as_ref)
+            .collect::<Vec<&OsStr>>();
+        return with_interrupt_context(|ctx| run_scan(ctx, &scan_args));
+    }
+    run_text_args(args, run)
+}
+
+/// Validates arguments for CLI entry points that accept only text.
+pub fn run_text_args(args: &[impl AsRef<OsStr>], run: impl FnOnce(&[String]) -> i32) -> i32 {
+    let args = args
+        .iter()
+        .map(|arg| arg.as_ref().to_str().map(str::to_owned))
+        .collect::<Option<Vec<_>>>();
+    match args {
+        Some(args) => run(&args),
+        None => non_unicode_argument(),
+    }
+}
+
+fn non_unicode_argument() -> i32 {
+    let _ = writeln!(
+        io::stderr(),
+        "ClamUI CLI text arguments must be valid Unicode."
+    );
+    2
+}
+
 /// Runs the ClamUI headless CLI. `args` excludes argv0.
 pub fn run(args: &[String]) -> i32 {
-    match args.first().map(String::as_str) {
-        None | Some("--help") | Some("-h") => root_help(),
-        Some("--version") | Some("-V") => {
+    let index = command_index(args);
+    let Some(command) = args.get(index).map(String::as_str) else {
+        return root_help();
+    };
+    let command_args = normalize_global_options(command, &args[..index], &args[index + 1..]);
+    let args = command_args.as_slice();
+    match command {
+        "--help" | "-h" => root_help(),
+        "--version" | "-V" => {
             println!("clamui {}", env!("CARGO_PKG_VERSION"));
             0
         }
-        Some("help") => run_help(&args[1..]),
-        Some("scan") => with_interrupt_context(|ctx| run_scan(ctx, &args[1..])),
-        Some("quarantine") => with_context(|ctx| run_quarantine(ctx, &args[1..])),
-        Some("profile") => with_context(|ctx| run_profile(ctx, &args[1..])),
-        Some("status") => with_context(|ctx| run_status(ctx, &args[1..])),
-        Some("history") => with_context(|ctx| run_history(ctx, &args[1..])),
-        Some("install-privileged-helper") => {
-            with_context(|ctx| run_install_privileged_helper(ctx, &args[1..]))
-        }
-        Some(command) => with_context(|ctx| {
+        "help" => run_help(args),
+        "scan" => with_interrupt_context(|ctx| run_scan(ctx, args)),
+        "quarantine" => with_context(|ctx| run_quarantine(ctx, args)),
+        "profile" => with_context(|ctx| run_profile(ctx, args)),
+        "status" => with_context(|ctx| run_status(ctx, args)),
+        "history" => with_context(|ctx| run_history(ctx, args)),
+        "install-privileged-helper" => with_context(|ctx| run_install_privileged_helper(ctx, args)),
+        "yara" => with_interrupt_context(|ctx| run_yara(ctx, args)),
+        command => with_context(|ctx| {
             eprintln!(
                 "{}: {}",
                 tr(Some(ctx), "error"),
@@ -65,6 +141,53 @@ pub fn run(args: &[String]) -> i32 {
             2
         }),
     }
+}
+
+fn normalize_global_options(command: &str, prefix: &[String], args: &[String]) -> Vec<String> {
+    if matches!(command, "scan" | "history") {
+        // These commands parse options with values and must consume those values in place.
+        return [prefix, args].concat();
+    }
+
+    let mut json = prefix.iter().any(|arg| arg == "--json");
+    let mut normalized = Vec::new();
+    let mut options = true;
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        if options {
+            match global_option(OsStr::new(arg)) {
+                Some(GlobalOption::Json) => {
+                    json = true;
+                    continue;
+                }
+                Some(GlobalOption::Verbose) => continue,
+                None => {}
+            }
+            if arg == "--" {
+                options = false;
+            } else if command == "install-privileged-helper" && arg == "--prefix" {
+                normalized.push(arg.clone());
+                normalized.extend(iter.next().cloned());
+                continue;
+            }
+        }
+        normalized.push(arg.clone());
+    }
+
+    // Only commands with an existing JSON representation receive the normalized flag.
+    let action = normalized.first().map(String::as_str);
+    if json {
+        match (command, action) {
+            ("status", _) => normalized.insert(0, "--json".to_owned()),
+            ("profile", Some("list" | "show"))
+            | ("quarantine", Some("list"))
+            | ("yara", Some("scan")) => {
+                normalized.insert(1, "--json".to_owned());
+            }
+            _ => {}
+        }
+    }
+    normalized
 }
 
 /// Prints root CLI help without initializing a GUI runtime.
@@ -88,7 +211,10 @@ fn with_context(run_command: impl FnOnce(&Context) -> i32) -> i32 {
 
 fn with_interrupt_context(run_command: impl FnOnce(&Context) -> i32) -> i32 {
     match HeadlessContext::new() {
-        Ok(headless) => run_command(headless.context()),
+        Ok(headless) => {
+            let code = run_command(headless.context());
+            headless.signal_exit_code().unwrap_or(code)
+        }
         Err(error) => {
             eprintln!("error: {error}");
             1
@@ -223,13 +349,17 @@ fn print_root_help(ctx: Option<&Context>) {
     );
 }
 
-fn command_summaries() -> [(&'static str, &'static str); 7] {
+fn command_summaries() -> [(&'static str, &'static str); 8] {
     [
         ("scan", tr!("Scan files or directories for threats")),
         ("quarantine", tr!("Manage quarantined files")),
         ("profile", tr!("Manage scan profiles")),
         ("status", tr!("Show ClamAV and ClamUI status")),
         ("history", tr!("View scan history")),
+        (
+            "yara",
+            tr!("Update YARA-X rules and scan with them (optional engine)"),
+        ),
         (
             "install-privileged-helper",
             tr!("Install the polkit helper for saving system ClamAV configs (native host only)"),
@@ -346,13 +476,19 @@ fn command_examples(topic: &str) -> &'static [&'static str] {
             "clamui history --limit 50",
             "clamui history --type scan --json",
         ],
+        "yara" => &[
+            "clamui yara status",
+            "clamui yara update --tier extended",
+            "clamui yara scan ~/Downloads",
+            "clamui yara scan --rules my-rules.yar --json file.bin",
+        ],
         "install-privileged-helper" => &["sudo clamui install-privileged-helper"],
         "help" => &["clamui help", "clamui help scan"],
         _ => &[],
     }
 }
 
-fn run_scan(ctx: &Context, args: &[String]) -> i32 {
+fn run_scan(ctx: &Context, args: &[impl AsRef<OsStr>]) -> i32 {
     if has_help(args) {
         return print_scan_help(ctx);
     }
@@ -366,7 +502,7 @@ fn run_scan(ctx: &Context, args: &[String]) -> i32 {
     let mut options = true;
     let mut index = 0;
     while index < args.len() {
-        let arg = &args[index];
+        let arg = args[index].as_ref();
         if options && arg == "--" {
             options = false;
         } else if options && arg == "--no-recursive" {
@@ -382,10 +518,19 @@ fn run_scan(ctx: &Context, args: &[String]) -> i32 {
             let Some(value) = args.get(index) else {
                 return argument_error(ctx, "--profile requires NAME");
             };
-            profile_name = Some(value.clone());
-        } else if options && arg.starts_with("--profile=") {
-            profile_name = Some(arg["--profile=".len()..].to_owned());
-        } else if options && arg.starts_with('-') && arg != "-" {
+            let Some(value) = value.as_ref().to_str() else {
+                return non_unicode_argument();
+            };
+            profile_name = Some(value.to_owned());
+        } else if options && arg.as_bytes().starts_with(b"-") && arg != "-" {
+            let Some(arg) = arg.to_str() else {
+                return non_unicode_argument();
+            };
+            if let Some(value) = arg.strip_prefix("--profile=") {
+                profile_name = Some(value.to_owned());
+                index += 1;
+                continue;
+            }
             let short = &arg.as_bytes()[1..];
             let mut short_index = 0;
             while short_index < short.len() {
@@ -401,7 +546,10 @@ fn run_scan(ctx: &Context, args: &[String]) -> i32 {
                             let Some(value) = args.get(index) else {
                                 return argument_error(ctx, "--profile requires NAME");
                             };
-                            profile_name = Some(value.clone());
+                            let Some(value) = value.as_ref().to_str() else {
+                                return non_unicode_argument();
+                            };
+                            profile_name = Some(value.to_owned());
                         }
                         break;
                     }
@@ -419,7 +567,7 @@ fn run_scan(ctx: &Context, args: &[String]) -> i32 {
                 short_index += 1;
             }
         } else {
-            paths.push(arg.clone());
+            paths.push(arg);
         }
         index += 1;
     }
@@ -427,13 +575,45 @@ fn run_scan(ctx: &Context, args: &[String]) -> i32 {
         return argument_error(ctx, "the following arguments are required: PATH");
     }
 
-    let valid_paths = validate_scan_paths(ctx, &paths);
+    let mut valid_paths = Vec::new();
+    let mut output_targets = Vec::new();
+    let mut path_errors = Vec::new();
+    for path in paths {
+        match fs::canonicalize(expand_path(path)) {
+            Ok(resolved) => {
+                let resolved = path_to_wire(&resolved);
+                output_targets.push(resolved.clone());
+                valid_paths.push(resolved);
+            }
+            Err(_) => {
+                let error = trf(
+                    Some(ctx),
+                    "Path not found: {path}",
+                    &[("{path}", &path.to_string_lossy())],
+                );
+                eprintln!("{}: {}", tr(Some(ctx), "error"), sanitize_line(&error));
+                path_errors.push(error);
+                output_targets.push(path_to_wire(Path::new(path)));
+            }
+        }
+    }
     if valid_paths.is_empty() {
         eprintln!(
             "{}: {}",
             tr(Some(ctx), "error"),
             tr(Some(ctx), "No valid paths to scan")
         );
+        if json_output {
+            print_json(&json!({
+                "status": "error",
+                "scanned_files": 0,
+                "infected_count": 0,
+                "duration_seconds": 0.0,
+                "targets": output_targets,
+                "threats": [],
+                "errors": path_errors,
+            }));
+        }
         return 2;
     }
 
@@ -507,7 +687,6 @@ fn run_scan(ctx: &Context, args: &[String]) -> i32 {
         }
     }
 
-    let output_targets = request["paths"].clone();
     let started = Instant::now();
     let result = match dispatch(ctx, "scanner.scan", request) {
         Ok(result) => result,
@@ -521,7 +700,9 @@ fn run_scan(ctx: &Context, args: &[String]) -> i32 {
     let infected_count = result["infected_count"]
         .as_u64()
         .unwrap_or(threats.len() as u64);
-    let has_errors = scan_has_errors(&result);
+    let missing_targets = !path_errors.is_empty();
+    path_errors.extend(scan_errors(&result));
+    let has_errors = !path_errors.is_empty() || scan_has_errors(&result);
     let cancelled = scan_is_cancelled(&result);
     let infected = infected_count > 0 || scan_is_infected(&result);
 
@@ -545,8 +726,8 @@ fn run_scan(ctx: &Context, args: &[String]) -> i32 {
                 "severity": threat["severity"].clone(),
             })).collect::<Vec<_>>(),
         });
-        if output["targets"].is_null() {
-            output["targets"] = output_targets;
+        if output["targets"].is_null() || missing_targets {
+            output["targets"] = json!(output_targets);
         }
         if let Some((quarantined, failures)) = &quarantine_info {
             output["quarantined"] = json!(quarantined);
@@ -554,9 +735,8 @@ fn run_scan(ctx: &Context, args: &[String]) -> i32 {
                 output["quarantine_failures"] = Value::Array(failures.clone());
             }
         }
-        let errors = scan_errors(&result);
-        if !errors.is_empty() {
-            output["errors"] = json!(errors);
+        if !path_errors.is_empty() {
+            output["errors"] = json!(path_errors);
         }
         print_json(&output);
     } else {
@@ -566,7 +746,7 @@ fn run_scan(ctx: &Context, args: &[String]) -> i32 {
             duration,
             &threats,
             quarantine_info.as_ref(),
-            has_errors,
+            has_errors.then_some(&path_errors),
             infected,
         );
     }
@@ -600,25 +780,6 @@ fn print_scan_help(ctx: &Context) -> i32 {
         )
     );
     0
-}
-
-fn validate_scan_paths(ctx: &Context, paths: &[String]) -> Vec<String> {
-    paths
-        .iter()
-        .filter_map(|path| {
-            let expanded = expand_path(path);
-            match fs::canonicalize(&expanded) {
-                Ok(resolved) => Some(resolved.display().to_string()),
-                Err(_) => {
-                    eprintln!(
-                        "error: {}",
-                        trf(Some(ctx), "Path not found: {path}", &[("{path}", path)])
-                    );
-                    None
-                }
-            }
-        })
-        .collect()
 }
 
 fn find_profile(ctx: &Context, name: &str) -> Result<Value, String> {
@@ -693,7 +854,7 @@ fn scan_errors(result: &Value) -> Vec<String> {
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|target| target["status"].as_str() == Some("error"))
+        .filter(|target| matches!(target["status"].as_str(), Some("error" | "infected")))
         .filter_map(|target| target["error_message"].as_str().map(ToOwned::to_owned))
         .collect()
 }
@@ -701,7 +862,10 @@ fn scan_errors(result: &Value) -> Vec<String> {
 fn quarantine_threats(ctx: &Context, threats: &[Value]) -> (u64, Vec<Value>) {
     let mut quarantined = 0;
     let mut failures = Vec::new();
-    for threat in threats {
+    for threat in threats
+        .iter()
+        .filter(|threat| !crate::scanner::is_rule_match(threat))
+    {
         let path = threat["file_path"].as_str().unwrap_or_default();
         let threat_name = threat["threat_name"].as_str().unwrap_or_default();
         match dispatch(ctx, "quarantine.quarantine", json!({ "path": path, "threat_name": threat_name })) {
@@ -722,7 +886,7 @@ fn print_scan_text(
     duration: f64,
     threats: &[Value],
     quarantine_info: Option<&(u64, Vec<Value>)>,
-    has_errors: bool,
+    errors: Option<&[String]>,
     infected: bool,
 ) {
     let count = result["scanned_files"].as_u64().unwrap_or(0);
@@ -738,6 +902,10 @@ fn print_scan_text(
             &[("{count}", &count_display), ("{duration:.1f}", &duration)]
         )
     );
+    let cancelled = scan_is_cancelled(result);
+    if cancelled {
+        println!("{}", tr(Some(ctx), "Scan cancelled by user"));
+    }
     if !threats.is_empty() {
         let count = threats.len() as u64;
         let count_display = count.to_string();
@@ -764,6 +932,24 @@ fn print_scan_text(
             );
         }
         if let Some((quarantined, failures)) = quarantine_info {
+            let rule_matches = threats
+                .iter()
+                .filter(|threat| crate::scanner::is_rule_match(threat))
+                .count() as u64;
+            if rule_matches > 0 {
+                let count = rule_matches.to_string();
+                println!(
+                    "{}",
+                    trnf(
+                        Some(ctx),
+                        // Translators: YARA is a product name; keep it unchanged.
+                        "\nLeft in place: {count} YARA rule match. Check it before you move it to quarantine.",
+                        "\nLeft in place: {count} YARA rule matches. Check them before you move them to quarantine.",
+                        rule_matches,
+                        &[("{count}", &count)]
+                    )
+                );
+            }
             if *quarantined > 0 {
                 let count = quarantined.to_string();
                 println!(
@@ -788,21 +974,19 @@ fn print_scan_text(
                 }
             }
         }
-    } else {
-        if infected {
-            println!("{}", tr(Some(ctx), "Threats Detected"));
-            if let Some(warning) = result["warning_message"].as_str() {
-                println!("{}", sanitize_line(warning));
-            }
+    } else if infected {
+        println!("{}", tr(Some(ctx), "Threats Detected"));
+        if let Some(warning) = result["warning_message"].as_str() {
+            println!("{}", sanitize_line(warning));
         }
-        if has_errors {
-            println!("{}", tr(Some(ctx), "\nScan completed with errors:"));
-            for error in scan_errors(result) {
-                println!("  {}", sanitize_line(&error));
-            }
-        } else if !infected {
-            println!("{}", tr(Some(ctx), "No threats found."));
+    }
+    if let Some(errors) = errors {
+        println!("{}", tr(Some(ctx), "\nScan completed with errors:"));
+        for error in errors {
+            println!("  {}", sanitize_line(error));
         }
+    } else if !infected && !cancelled && threats.is_empty() {
+        println!("{}", tr(Some(ctx), "No threats found."));
     }
 }
 
@@ -870,7 +1054,7 @@ fn run_quarantine(ctx: &Context, args: &[String]) -> i32 {
                         entry["id"].to_string(),
                         sanitize_line(entry["original_path"].as_str().unwrap_or_default()),
                         sanitize_line(entry["threat_name"].as_str().unwrap_or_default()),
-                        format_timestamp(entry["detection_date"].as_str()),
+                        format_local_timestamp(entry["detection_date"].as_str()),
                         format_size(entry["file_size"].as_u64().unwrap_or(0)),
                     ]
                 })
@@ -1569,6 +1753,7 @@ fn run_history(ctx: &Context, args: &[String]) -> i32 {
     while index < args.len() {
         match args[index].as_str() {
             "--json" => json_output = true,
+            "--verbose" | "-v" => {}
             "--limit" | "-n" => {
                 index += 1;
                 let Some(value) = args.get(index) else {
@@ -1665,7 +1850,7 @@ fn run_history(ctx: &Context, args: &[String]) -> i32 {
                 summary.to_owned()
             };
             vec![
-                format_timestamp(entry["timestamp"].as_str()),
+                format_local_timestamp(entry["timestamp"].as_str()),
                 entry["type"].as_str().unwrap_or_default().to_owned(),
                 entry["status"].as_str().unwrap_or_default().to_owned(),
                 sanitize_line(&summary),
@@ -1751,9 +1936,272 @@ fn run_install_privileged_helper(ctx: &Context, args: &[String]) -> i32 {
     }
 }
 
-fn has_help(args: &[String]) -> bool {
+/// `clamui yara`: manage the optional YARA-X rule package and scan with it (#655).
+fn run_yara(ctx: &Context, args: &[String]) -> i32 {
+    let usage = || {
+        println!(
+            "{}",
+            tr(
+                Some(ctx),
+                // Translators: Keep `clamui yara`, the subcommands and the options unchanged; they are CLI syntax.
+                "Usage: clamui yara status\n       clamui yara update [--tier core|extended|full] [--force]\n       clamui yara scan [--rules FILE] [--json] PATH...",
+            )
+        );
+    };
+    if has_help(args) || args.is_empty() {
+        usage();
+        return if args.is_empty() { 2 } else { 0 };
+    }
+    match args[0].as_str() {
+        "status" => match dispatch(ctx, "yara.status", json!({})) {
+            Ok(value) => {
+                print_json(&value);
+                0
+            }
+            Err(error) => operation_error(ctx, error),
+        },
+        "update" => {
+            let mut request = json!({});
+            let mut index = 1;
+            while index < args.len() {
+                match args[index].as_str() {
+                    "--force" => request["force"] = json!(true),
+                    "--tier" => {
+                        index += 1;
+                        let Some(tier) = args
+                            .get(index)
+                            .filter(|tier| matches!(tier.as_str(), "core" | "extended" | "full"))
+                        else {
+                            return argument_error(ctx, "--tier requires core, extended, or full");
+                        };
+                        request["tier"] = json!(tier);
+                    }
+                    _ => return argument_error(ctx, "Unknown option"),
+                }
+                index += 1;
+            }
+            match dispatch(ctx, "yara.update", request) {
+                Ok(value) => {
+                    print_json(&value);
+                    0
+                }
+                Err(error) => operation_error(ctx, error),
+            }
+        }
+        "scan" => run_yara_scan(ctx, &args[1..]),
+        _ => {
+            usage();
+            2
+        }
+    }
+}
+
+#[cfg(not(feature = "yara"))]
+fn run_yara_scan(ctx: &Context, _args: &[String]) -> i32 {
+    operation_error(
+        ctx,
+        "This build of ClamUI does not include the YARA-X engine".into(),
+    )
+}
+
+#[cfg(feature = "yara")]
+fn run_yara_scan(ctx: &Context, args: &[String]) -> i32 {
+    let mut rules_file = None;
+    let mut json_output = false;
+    let mut paths = Vec::new();
+    let mut options_done = false;
+    let mut index = 0;
+    while index < args.len() {
+        let arg = args[index].as_str();
+        match arg {
+            _ if options_done => paths.push(arg.to_owned()),
+            "--" => options_done = true,
+            "--json" => json_output = true,
+            "--rules" => {
+                index += 1;
+                let Some(file) = args.get(index) else {
+                    return argument_error(ctx, "--rules requires FILE");
+                };
+                rules_file = Some(file.clone());
+            }
+            _ if arg.starts_with('-') && arg != "-" => {
+                eprintln!(
+                    "{}: {}",
+                    tr(Some(ctx), "error"),
+                    trf(
+                        Some(ctx),
+                        "unrecognized argument: {argument}",
+                        &[("{argument}", arg)],
+                    )
+                );
+                return 2;
+            }
+            _ => paths.push(arg.to_owned()),
+        }
+        index += 1;
+    }
+    if paths.is_empty() {
+        return argument_error(ctx, "No paths specified");
+    }
+    let compile_started = Instant::now();
+    let (rules, compile_report) = match rules_file {
+        Some(file) => {
+            let source = match fs::read_to_string(expand_path(&file)) {
+                Ok(source) => source,
+                Err(error) => return scan_failure(ctx, format!("{file}: {error}")),
+            };
+            let compiled = crate::yara::compile_tolerant(&source);
+            if compiled.rules_compiled == 0 {
+                return scan_failure(ctx, format!("{file}: no YARA rule could be compiled"));
+            }
+            let report = json!({
+                "rules_total": compiled.rules_total,
+                "rules_compiled": compiled.rules_compiled,
+                "skipped": compiled.skipped,
+            });
+            (std::sync::Arc::new(compiled.rules), report)
+        }
+        None => {
+            let tier = match ctx.settings() {
+                Ok(settings) => crate::yara::selection(&settings).tier,
+                Err(error) => return scan_failure(ctx, error),
+            };
+            match crate::yara::installed_rules(ctx, tier) {
+                Ok(rules) => (rules, Value::Null),
+                Err(error) => return scan_failure(ctx, error),
+            }
+        }
+    };
+    let load_seconds = compile_started.elapsed().as_secs_f64();
+    // SIGINT and SIGTERM cancel registered jobs; use that flag for the walk
+    // and the scan.
+    let job = match ctx.job(&crate::common::new_operation_id(None)) {
+        Ok(job) => job,
+        Err(error) => return scan_failure(ctx, error),
+    };
+    let mut path_errors = Vec::new();
+    let mut walk_errors = Vec::new();
+    let mut files = Vec::new();
+    for path in &paths {
+        let expanded = expand_path(path);
+        let path = Path::new(&expanded);
+        if fs::symlink_metadata(path).is_err() {
+            let error = trf(
+                Some(ctx),
+                "Path not found: {path}",
+                &[("{path}", &path.to_string_lossy())],
+            );
+            eprintln!("{}: {}", tr(Some(ctx), "error"), sanitize_line(&error));
+            path_errors.push(error);
+            continue;
+        }
+        crate::yara::collect_files(path, true, &job.cancelled, &mut files, &mut walk_errors);
+    }
+    if path_errors.len() == paths.len() {
+        return scan_failure(ctx, tr(Some(ctx), "No valid paths to scan"));
+    }
+    let scan_started = Instant::now();
+    let outcome = crate::yara::scan_files(&rules, &files, &job.cancelled, |_, threat| {
+        if let (false, Some(threat)) = (json_output, threat) {
+            println!(
+                "{}: {} ({})",
+                sanitize_line(&threat.file_path),
+                sanitize_line(&threat.threat_name),
+                threat.severity
+            );
+        }
+    });
+    let scan_seconds = scan_started.elapsed().as_secs_f64();
+    let cancelled = job.cancelled.load(std::sync::atomic::Ordering::Acquire);
+    let mut errors = path_errors;
+    errors.extend(walk_errors);
+    errors.extend(
+        outcome
+            .failures
+            .iter()
+            .map(|(file, reason)| format!("{file}: {reason}")),
+    );
+    let has_errors = !errors.is_empty() || outcome.errors > 0;
+    if json_output {
+        let rules_matched = outcome
+            .matches
+            .iter()
+            .map(|(file, rules)| json!({"file_path": file, "rules": rules}))
+            .collect::<Vec<_>>();
+        let status = if cancelled {
+            "cancelled"
+        } else if !outcome.threats.is_empty() {
+            "infected"
+        } else if has_errors {
+            "error"
+        } else {
+            "clean"
+        };
+        print_json(&json!({
+            "status": status,
+            "summary": {
+                "files": files.len(),
+                "scanned": outcome.scanned,
+                "errors": outcome.errors,
+                "skipped_large": outcome.skipped_large,
+                "skipped_virtual": outcome.skipped_virtual,
+                "matches": outcome.threats.len(),
+                "load_seconds": load_seconds,
+                "scan_seconds": scan_seconds,
+                "compile": compile_report,
+            },
+            "threats": outcome.threats,
+            "rules_matched": rules_matched,
+            "errors": errors,
+        }));
+    } else {
+        let count_display = outcome.scanned.to_string();
+        let duration = format!("{scan_seconds:.1}");
+        println!(
+            "{}",
+            trnf(
+                Some(ctx),
+                "Scanned {count} file in {duration:.1f}s",
+                "Scanned {count} files in {duration:.1f}s",
+                outcome.scanned,
+                &[("{count}", &count_display), ("{duration:.1f}", &duration)]
+            )
+        );
+        if cancelled {
+            println!("{}", tr(Some(ctx), "Scan cancelled by user"));
+        }
+        if has_errors {
+            println!("{}", tr(Some(ctx), "\nScan completed with errors:"));
+            for error in &errors {
+                println!("  {}", sanitize_line(error));
+            }
+        } else if outcome.threats.is_empty() && !cancelled {
+            println!("{}", tr(Some(ctx), "No threats found."));
+        }
+    }
+    if cancelled {
+        130
+    } else if !outcome.threats.is_empty() {
+        1
+    } else if has_errors {
+        2
+    } else {
+        0
+    }
+}
+
+/// A `clamui yara scan` that could not check anything: exit 2 like a failed
+/// ClamAV scan, so it is never mistaken for a match (1) or a clean result (0).
+#[cfg(feature = "yara")]
+fn scan_failure(ctx: &Context, error: String) -> i32 {
+    eprintln!("{}: {}", tr(Some(ctx), "error"), sanitize_line(&error));
+    2
+}
+
+fn has_help(args: &[impl AsRef<OsStr>]) -> bool {
     args.iter()
-        .take_while(|arg| arg.as_str() != "--")
+        .map(AsRef::as_ref)
+        .take_while(|arg| *arg != "--")
         .any(|arg| arg == "--help" || arg == "-h")
 }
 
@@ -1784,6 +2232,16 @@ fn format_size(bytes: u64) -> String {
     } else {
         format!("{:.1} GB", bytes as f64 / (1024.0 * 1024.0 * 1024.0))
     }
+}
+
+fn format_local_timestamp(timestamp: Option<&str>) -> String {
+    if let Some(parsed) = timestamp.and_then(parse_rfc3339) {
+        return crate::common::local_time_zone()
+            .to_zoned(parsed.timestamp())
+            .strftime("%Y-%m-%d %H:%M")
+            .to_string();
+    }
+    format_timestamp(timestamp)
 }
 
 fn format_timestamp(timestamp: Option<&str>) -> String {
@@ -1851,6 +2309,9 @@ mod routing_tests {
         fs::write(cwd.path().join("status"), "").unwrap();
         assert!(!is_cli_in(&["status"], cwd.path()));
         assert!(is_cli_in(&["status", "--json"], cwd.path()));
+        assert!(is_cli_in(&["--json", "status"], cwd.path()));
+        assert!(is_cli_in(&["--verbose", "status"], cwd.path()));
+        assert!(!is_cli_in(&["--json", "--", "status"], cwd.path()));
     }
 
     #[test]

@@ -14,9 +14,9 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{BufReader, Read, Write};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-use std::os::unix::process::CommandExt;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Stdio};
+use std::process::{Child, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{LazyLock, Mutex};
@@ -66,6 +66,26 @@ pub struct ThreatDetail {
     pub threat_name: String,
     pub category: String,
     pub severity: String,
+    /// `clamav` for ClamAV detections, `yara` for YARA-X rule matches. Only
+    /// non-ClamAV engines are serialized, so existing results stay unchanged.
+    #[serde(default = "default_engine", skip_serializing_if = "is_default_engine")]
+    pub engine: String,
+}
+
+fn default_engine() -> String {
+    "clamav".into()
+}
+
+fn is_default_engine(engine: &str) -> bool {
+    engine == "clamav"
+}
+
+/// Whether a serialized threat is a YARA-X rule match. Rule matches are
+/// indicators that need a person's review, so automatic quarantine (device
+/// scans, `clamui scan --quarantine`, quarantine before power off) leaves them
+/// in place; the Results page still offers manual quarantine per file.
+pub fn is_rule_match(threat: &Value) -> bool {
+    threat.get("engine").and_then(Value::as_str) == Some("yara")
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -90,6 +110,11 @@ pub struct ScanProgress {
     pub total_estimate: Option<u64>,
     #[serde(default)]
     pub estimate_approximate: bool,
+    /// Progress of the YARA-X pass that follows ClamAV, while it runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub yara_files_scanned: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub yara_files_total: Option<u64>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -255,7 +280,28 @@ struct CapturedOutput {
     stderr: String,
     exit_code: i32,
     cancelled: bool,
+    termination_diagnostic: String,
     evidence: StreamEvidence,
+}
+
+impl CapturedOutput {
+    fn finish(self, backend: BackendEvidence, path: &str, counts: (u64, u64)) -> ScanResult {
+        let stdout = display_stdout(&self);
+        let mut result =
+            self.evidence
+                .finish(backend, path, stdout, self.stderr, self.exit_code, counts);
+        if self.cancelled {
+            result.status = ScanStatus::Cancelled;
+            result.error_message = Some("Scan cancelled by user".into());
+        } else if !self.termination_diagnostic.is_empty() {
+            let mut diagnostic = self.termination_diagnostic;
+            if let Some(error) = result.error_message.take() {
+                append_bounded_text(&mut diagnostic, &error);
+            }
+            result.error_message = Some(diagnostic);
+        }
+        result
+    }
 }
 
 struct DaemonPhase<'a> {
@@ -578,6 +624,13 @@ fn scan(ctx: &Context, mut request: ScanRequest, save_history: bool) -> AppResul
         return Err("backend_override must be auto, daemon, or clamscan".into());
     }
     let selected_backend = select_backend(ctx, &configured);
+    // The optional YARA-X pass (#655). A missing rule download is reported once
+    // and never fails the ClamAV scan.
+    #[cfg(feature = "yara")]
+    let (yara_rules, mut yara_warning) = match crate::yara::active_rules(ctx) {
+        Ok(rules) => (rules, None),
+        Err(error) => (None, Some(format!("YARA-X scan skipped: {error}"))),
+    };
     let mut results = Vec::with_capacity(request.paths.len());
     let mut completed_files = 0_u64;
     let mut completed_infected = 0_u64;
@@ -619,6 +672,8 @@ fn scan(ctx: &Context, mut request: ScanRequest, save_history: bool) -> AppResul
                 files_scanned_total: completed_files,
                 total_estimate: None,
                 estimate_approximate: true,
+                yara_files_scanned: None,
+                yara_files_total: None,
             },
         };
         reporter.snapshot();
@@ -628,6 +683,21 @@ fn scan(ctx: &Context, mut request: ScanRequest, save_history: bool) -> AppResul
             request.force_stream,
             &exclusions,
         );
+        #[cfg(feature = "yara")]
+        {
+            if let Some(rules) = &yara_rules {
+                run_yara_pass(
+                    &mut reporter,
+                    rules,
+                    request.recursive,
+                    &exclusions,
+                    &mut result,
+                );
+            }
+            if let Some(warning) = yara_warning.take() {
+                result.nonfatal_warnings.push(warning);
+            }
+        }
         // Summaries can account for files that never produced a live line.
         reporter.last.files_scanned = reporter.last.files_scanned.max(result.scanned_files);
         reporter.last.infected_count = reporter.last.infected_count.max(result.infected_count);
@@ -829,7 +899,7 @@ fn scan_target(
     let command = "clamscan".to_owned();
     let args = clamscan_arguments(ctx, &path, recursive, flatpak_clamscan, exclusions);
     let mut progress = ProgressState::default();
-    let output = execute(&command, &args, None, &job.cancelled, |line| {
+    let output = execute(ctx, &command, &args, None, &job.cancelled, |line| {
         update_progress(line, backend, None, &mut progress, total, |event| {
             reporter.emit(event);
         });
@@ -841,21 +911,123 @@ fn scan_target(
     finalize_clamscan(raw_path, output, progress.files_scanned)
 }
 
-fn finalize_clamscan(raw_path: &str, output: CapturedOutput, scanned_files: u64) -> ScanResult {
-    let stdout = display_stdout(&output);
-    let mut result = output.evidence.finish(
-        BackendEvidence::Clamscan,
-        raw_path,
-        stdout,
-        output.stderr,
-        output.exit_code,
-        (scanned_files, 0),
-    );
-    if output.cancelled {
-        result.status = ScanStatus::Cancelled;
-        result.error_message = Some("Scan cancelled by user".into());
+/// How often the YARA-X pass reports progress without a new match.
+#[cfg(feature = "yara")]
+const YARA_PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
+
+/// Scans the target's files with YARA-X after ClamAV and adds rule matches to
+/// `result` as threats with engine `yara`. Matches are streamed as live threats.
+#[cfg(feature = "yara")]
+fn run_yara_pass(
+    reporter: &mut ProgressReporter<'_>,
+    rules: &yara_x::Rules,
+    recursive: bool,
+    exclusions: &Exclusions,
+    result: &mut ScanResult,
+) {
+    if result.status == ScanStatus::Cancelled {
+        return;
     }
-    result
+    let ctx = reporter.ctx;
+    let job = reporter.job;
+    let Ok(path) = scan_path_from_wire(ctx, reporter.path) else {
+        return;
+    };
+    let count = match count_targets(
+        &path,
+        exclusions,
+        &job.cancelled,
+        TraversalMode::CollectPaths,
+        recursive,
+    ) {
+        Ok(count) => count,
+        Err(error) => {
+            result
+                .nonfatal_warnings
+                .push(format!("YARA-X scan skipped: {error}"));
+            return;
+        }
+    };
+    let files = count
+        .file_paths
+        .into_iter()
+        .chain(count.stream_paths)
+        .collect::<Vec<_>>();
+    let total = files.len() as u64;
+    // Files ClamAV already flagged keep counting once.
+    let mut infected = result
+        .infected_files
+        .iter()
+        .cloned()
+        .collect::<HashSet<_>>();
+    let mut infected_count = reporter.last.infected_count.max(result.infected_count);
+    let mut done = 0_u64;
+    let mut last_emit = Instant::now();
+    let mut progress = reporter.last.clone();
+    progress.new_threats.clear();
+    progress.yara_files_scanned = Some(0);
+    progress.yara_files_total = Some(total);
+    reporter.emit(progress.clone());
+    let outcome = crate::yara::scan_files(rules, &files, &job.cancelled, |file, threat| {
+        done += 1;
+        let mut event = progress.clone();
+        event.yara_files_scanned = Some(done);
+        if let Some(threat) = threat {
+            if infected.insert(threat.file_path.clone()) {
+                infected_count = infected_count.saturating_add(1);
+            }
+            event.new_threats = vec![threat.clone()];
+        } else if last_emit.elapsed() < YARA_PROGRESS_INTERVAL && done < total {
+            return;
+        }
+        event.current_file = path_to_wire(file);
+        event.infected_count = infected_count;
+        last_emit = Instant::now();
+        reporter.emit(event);
+    });
+    // The YARA counters belong to this pass only.
+    reporter.last.yara_files_scanned = None;
+    reporter.last.yara_files_total = None;
+    reporter.last.current_file.clear();
+
+    result.stdout.push_str(&format!(
+        "\nYARA-X: {} files scanned, {} files matched\n",
+        outcome.scanned,
+        outcome.threats.len()
+    ));
+    for (file, matched) in &outcome.matches {
+        result
+            .stdout
+            .push_str(&format!("{file}: {}\n", matched.join(", ")));
+    }
+    if outcome.errors > 0 || outcome.skipped_large > 0 {
+        result.nonfatal_warnings.push(format!(
+            "YARA-X could not read {} files and skipped {} files larger than {} MiB",
+            outcome.errors,
+            outcome.skipped_large,
+            crate::yara::MAX_SCAN_FILE / (1024 * 1024)
+        ));
+    }
+    if job.cancelled.load(Ordering::Acquire) {
+        result.status = ScanStatus::Cancelled;
+    }
+    for threat in &outcome.threats {
+        if !result.infected_files.contains(&threat.file_path) {
+            result.infected_files.push(threat.file_path.clone());
+            result.infected_count = result.infected_count.saturating_add(1);
+        }
+    }
+    result.threat_details.extend(outcome.threats);
+    // A ClamAV error stays visible; the rule matches are still listed.
+    if result.infected_count > 0
+        && !matches!(result.status, ScanStatus::Cancelled | ScanStatus::Error)
+    {
+        result.status = ScanStatus::Infected;
+    }
+}
+
+fn finalize_clamscan(raw_path: &str, output: CapturedOutput, scanned_files: u64) -> ScanResult {
+    output.finish(BackendEvidence::Clamscan, raw_path, (scanned_files, 0))
 }
 
 fn scan_daemon_target(
@@ -1406,7 +1578,7 @@ fn run_daemon_file_lists(
             .map(|(index, arguments)| {
                 let sender = sender.clone();
                 scope.spawn(move || {
-                    execute("clamdscan", arguments, None, cancelled, |line| {
+                    execute(ctx, "clamdscan", arguments, None, cancelled, |line| {
                         let _ = sender.send((index, line.to_vec()));
                     })
                 })
@@ -1551,6 +1723,7 @@ fn merge_daemon_worker_outputs(outputs: Vec<CapturedOutput>, elapsed: Duration) 
     let mut stdout = Vec::new();
     let mut truncated = false;
     let mut stderr = String::new();
+    let mut termination_diagnostic = String::new();
     let mut evidence: Option<StreamEvidence> = None;
     let mut summary = ClamdscanSummary::default();
     let mut saw_summary = false;
@@ -1572,6 +1745,7 @@ fn merge_daemon_worker_outputs(outputs: Vec<CapturedOutput>, elapsed: Duration) 
             saw_summary = true;
         }
         append_bounded_text(&mut stderr, output.stderr.trim_end_matches('\n'));
+        append_bounded_text(&mut termination_diagnostic, &output.termination_diagnostic);
         match &mut evidence {
             Some(evidence) => evidence.absorb_shard(output.evidence),
             None => evidence = Some(output.evidence),
@@ -1595,6 +1769,7 @@ fn merge_daemon_worker_outputs(outputs: Vec<CapturedOutput>, elapsed: Duration) 
         stderr,
         exit_code: combined_clamdscan_exit_code(&exit_codes),
         cancelled,
+        termination_diagnostic,
         evidence: evidence.unwrap_or_else(|| StreamEvidence::new(true)),
     }
 }
@@ -1640,27 +1815,34 @@ fn run_daemon_phase_with_reply(
     } = phase;
     let before_files = progress.files_scanned;
     let mut held: Option<ScanProgress> = None;
-    let output = execute("clamdscan", arguments, stdin, &job.cancelled, |line| {
-        update_progress(
-            line,
-            "daemon",
-            stdin_path,
-            progress,
-            Some(total),
-            |mut event| {
-                if !defer_progress {
-                    reporter.emit(event);
-                    return;
-                }
-                if let Some(previous) = held.take() {
-                    let mut threats = previous.new_threats;
-                    threats.append(&mut event.new_threats);
-                    event.new_threats = threats;
-                }
-                held = Some(event);
-            },
-        );
-    });
+    let output = execute(
+        reporter.ctx,
+        "clamdscan",
+        arguments,
+        stdin,
+        &job.cancelled,
+        |line| {
+            update_progress(
+                line,
+                "daemon",
+                stdin_path,
+                progress,
+                Some(total),
+                |mut event| {
+                    if !defer_progress {
+                        reporter.emit(event);
+                        return;
+                    }
+                    if let Some(previous) = held.take() {
+                        let mut threats = previous.new_threats;
+                        threats.append(&mut event.new_threats);
+                        event.new_threats = threats;
+                    }
+                    held = Some(event);
+                },
+            );
+        },
+    );
     let output = match output {
         Ok(output) => output,
         Err(error) => return (ScanResult::error(raw_path, error, "daemon"), false, None),
@@ -1690,28 +1872,18 @@ fn finalize_daemon_phase(raw_path: &str, evidence: DaemonPhaseEvidence<'_>) -> S
     if let Some(path) = stdin_path {
         output.evidence.attribute_anonymous_errors(path);
     }
-    let stdout = display_stdout(&output);
-    let mut result = output.evidence.finish(
+    let counts = if output.cancelled {
+        (scanned_files, 0)
+    } else {
+        (files, directories)
+    };
+    let mut result = output.finish(
         BackendEvidence::Daemon { precounted: true },
         raw_path,
-        stdout,
-        output.stderr,
-        output.exit_code,
-        (
-            if output.cancelled {
-                scanned_files
-            } else {
-                files
-            },
-            if output.cancelled { 0 } else { directories },
-        ),
+        counts,
     );
     if let Some(path) = stdin_path {
         restore_stdin_paths(&mut result, path);
-    }
-    if output.cancelled {
-        result.status = ScanStatus::Cancelled;
-        result.error_message = Some("Scan cancelled by user".into());
     }
     result
 }
@@ -1883,10 +2055,10 @@ fn clamscan_arguments(
         }
     }
     for directory in &exclusions.directories {
-        args.extend(["--exclude-dir".into(), directory_regex(directory).into()]);
+        args.extend(["--exclude-dir".into(), directory_regex(directory, path)]);
     }
     for pattern in &exclusions.patterns {
-        args.extend(["--exclude".into(), glob_regex(pattern).into()]);
+        args.extend(["--exclude".into(), file_exclusion_regex(pattern)]);
     }
     args.push("--".into());
     args.push(path.as_os_str().to_os_string());
@@ -1927,24 +2099,55 @@ fn requires_daemon_stdin(path: &Path) -> bool {
         || bytes.contains(&b'\r')
 }
 
-/// Creates a 0600 file for clamdscan in the data directory, which the host
-/// sees at the same path when ClamUI runs as a Flatpak.
+/// Creates a new 0600 file for clamdscan in the data directory, which the
+/// host sees at the same path when ClamUI runs as a Flatpak. Every ClamUI
+/// process in a sandbox has the same PID, so the name also carries the time,
+/// and a name another scan already holds is skipped, never reused or removed.
+fn create_private_scan_file(ctx: &Context, extension: &str) -> std::io::Result<(PathBuf, File)> {
+    create_private_scan_file_with(ctx, extension, || {
+        let sequence = REQUEST_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        (nanos, sequence)
+    })
+}
+
+fn create_private_scan_file_with(
+    ctx: &Context,
+    extension: &str,
+    mut next_candidate: impl FnMut() -> (u128, u64),
+) -> std::io::Result<(PathBuf, File)> {
+    fs::create_dir_all(&ctx.paths.data_dir)?;
+    let mut attempts = 0;
+    loop {
+        let (nanos, sequence) = next_candidate();
+        let path = ctx.paths.data_dir.join(format!(
+            ".clamui-clamdscan-{}-{nanos:x}-{sequence}.{extension}",
+            std::process::id()
+        ));
+        match OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .mode(0o600)
+            .open(&path)
+        {
+            Ok(file) => return Ok((path, file)),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists && attempts < 16 => {
+                attempts += 1;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
 fn write_private_scan_file(
     ctx: &Context,
     extension: &str,
     write: impl FnOnce(&mut File) -> std::io::Result<()>,
 ) -> std::io::Result<PathBuf> {
-    fs::create_dir_all(&ctx.paths.data_dir)?;
-    let sequence = REQUEST_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-    let path = ctx.paths.data_dir.join(format!(
-        ".clamui-clamdscan-{}-{sequence}.{extension}",
-        std::process::id()
-    ));
-    let mut file = OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .mode(0o600)
-        .open(&path)?;
+    let (path, mut file) = create_private_scan_file(ctx, extension)?;
     let result = write(&mut file).and_then(|()| file.sync_all());
     if let Err(error) = result {
         let _ = fs::remove_file(&path);
@@ -1959,18 +2162,9 @@ fn write_private_file_list<'a>(
 ) -> AppResult<PathBuf> {
     fs::create_dir_all(&ctx.paths.data_dir)
         .map_err(|error| format!("Unable to create private scan-list directory: {error}"))?;
-    let sequence = REQUEST_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-    let path = ctx.paths.data_dir.join(format!(
-        ".clamui-clamdscan-{}-{sequence}.list",
-        std::process::id()
-    ));
+    let (path, mut file) = create_private_scan_file(ctx, "list")
+        .map_err(|error| format!("Unable to create private clamd file list: {error}"))?;
     let result = (|| -> AppResult<()> {
-        let mut file = OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .mode(0o600)
-            .open(&path)
-            .map_err(|error| format!("Unable to create private clamd file list: {error}"))?;
         for target in paths {
             let bytes = target.as_os_str().as_bytes();
             if bytes.contains(&b'\n') || bytes.contains(&b'\r') || bytes.contains(&0) {
@@ -2093,10 +2287,15 @@ fn count_targets(
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or_default();
+    // Folder name rules apply below the target, not to the target itself.
+    let path_rules = exclusions
+        .directories
+        .iter()
+        .filter(|pattern| !is_name_rule(pattern))
+        .cloned()
+        .collect::<Vec<_>>();
     if path.is_file() {
-        if is_excluded(path, name, &exclusions.directories)
-            || is_excluded(path, name, &exclusions.patterns)
-        {
+        if is_excluded(path, name, &path_rules) || is_excluded(path, name, &exclusions.patterns) {
             return Ok(TargetCount::default());
         }
         let mut count = TargetCount {
@@ -2115,7 +2314,7 @@ fn count_targets(
     if !path.is_dir() {
         return Err("Scan target is not a regular file or directory".into());
     }
-    if is_excluded(path, name, &exclusions.directories) {
+    if is_excluded(path, name, &path_rules) {
         return Ok(TargetCount::default());
     }
     let mut count = TargetCount::default();
@@ -2302,10 +2501,13 @@ fn update_progress(
         files_scanned_total: 0,
         total_estimate: None,
         estimate_approximate: total.is_none_or(|total| total == 0) || estimate_exceeded,
+        yara_files_scanned: None,
+        yara_files_total: None,
     });
 }
 
 fn execute(
+    ctx: &Context,
     program: &str,
     args: &[impl AsRef<OsStr>],
     stdin: Option<File>,
@@ -2335,7 +2537,8 @@ fn execute(
     let (sender, receiver) = mpsc::sync_channel(128);
     let stdout_reader = spawn_reader(stdout, true, program == "clamdscan", sender.clone());
     let stderr_reader = spawn_reader(stderr, false, program == "clamdscan", sender);
-    let cancelled_process = wait_with_cancel(&mut child, cancelled, &receiver, &mut line)?;
+    let (status, cancelled_process) =
+        wait_with_cancel(&mut child, cancelled, &receiver, &mut line)?;
     while !stdout_reader.is_finished() || !stderr_reader.is_finished() {
         if let Ok(value) = receiver.recv_timeout(Duration::from_millis(10)) {
             line(&value);
@@ -2354,6 +2557,11 @@ fn execute(
     if stderr.truncated {
         stderr_text.push_str("\n[stderr truncated at 67108864 bytes]\n");
     }
+    let termination_diagnostic = if cancelled_process {
+        String::new()
+    } else {
+        scanner_termination_diagnostic(ctx, program, status)
+    };
     Ok(CapturedOutput {
         stdout_bytes: stdout.bytes,
         stdout_truncated: stdout.truncated,
@@ -2363,14 +2571,68 @@ fn execute(
             evidence.merge_stderr(stderr.evidence);
             evidence
         },
-        exit_code: child
-            .try_wait()
-            .ok()
-            .flatten()
-            .and_then(|status| status.code())
-            .unwrap_or(-1),
+        exit_code: status.code().unwrap_or(-1),
         cancelled: cancelled_process,
+        termination_diagnostic,
     })
+}
+
+fn scanner_termination_diagnostic(ctx: &Context, program: &str, status: ExitStatus) -> String {
+    // Process wrappers may report SIGKILL as exit code 128 + SIGKILL.
+    let signal = match status.signal() {
+        Some(signal) => signal,
+        None if status.code() == Some(128 + libc::SIGKILL) => libc::SIGKILL,
+        None => return String::new(),
+    };
+    let message = if signal == libc::SIGKILL {
+        crate::i18n::translate(
+            ctx,
+            "{program} may have been killed by {signal}, possibly out of memory",
+        )
+    } else {
+        crate::i18n::translate(ctx, "{program} was terminated by signal {signal}")
+    };
+    message
+        .replace("{program}", program)
+        .replace("{signal}", &format_signal(signal))
+}
+
+fn format_signal(signal: i32) -> String {
+    let name = match signal {
+        libc::SIGHUP => "SIGHUP",
+        libc::SIGINT => "SIGINT",
+        libc::SIGQUIT => "SIGQUIT",
+        libc::SIGILL => "SIGILL",
+        libc::SIGTRAP => "SIGTRAP",
+        libc::SIGABRT => "SIGABRT",
+        libc::SIGBUS => "SIGBUS",
+        libc::SIGFPE => "SIGFPE",
+        libc::SIGKILL => "SIGKILL",
+        libc::SIGUSR1 => "SIGUSR1",
+        libc::SIGSEGV => "SIGSEGV",
+        libc::SIGUSR2 => "SIGUSR2",
+        libc::SIGPIPE => "SIGPIPE",
+        libc::SIGALRM => "SIGALRM",
+        libc::SIGTERM => "SIGTERM",
+        libc::SIGSTKFLT => "SIGSTKFLT",
+        libc::SIGCHLD => "SIGCHLD",
+        libc::SIGCONT => "SIGCONT",
+        libc::SIGSTOP => "SIGSTOP",
+        libc::SIGTSTP => "SIGTSTP",
+        libc::SIGTTIN => "SIGTTIN",
+        libc::SIGTTOU => "SIGTTOU",
+        libc::SIGURG => "SIGURG",
+        libc::SIGXCPU => "SIGXCPU",
+        libc::SIGXFSZ => "SIGXFSZ",
+        libc::SIGVTALRM => "SIGVTALRM",
+        libc::SIGPROF => "SIGPROF",
+        libc::SIGWINCH => "SIGWINCH",
+        libc::SIGIO => "SIGIO",
+        libc::SIGPWR => "SIGPWR",
+        libc::SIGSYS => "SIGSYS",
+        _ => return signal.to_string(),
+    };
+    format!("{name} ({signal})")
 }
 
 fn spawn_reader<R: Read + Send + 'static>(
@@ -2450,7 +2712,7 @@ fn wait_with_cancel(
     cancelled: &AtomicBool,
     receiver: &Receiver<Vec<u8>>,
     line: &mut impl FnMut(&[u8]),
-) -> AppResult<bool> {
+) -> AppResult<(ExitStatus, bool)> {
     let mut terminated = false;
     loop {
         let mut received = false;
@@ -2463,12 +2725,11 @@ fn wait_with_cancel(
                 Err(_) => break,
             }
         }
-        if child
+        if let Some(status) = child
             .try_wait()
             .map_err(|error| format!("Unable to wait for scanner: {error}"))?
-            .is_some()
         {
-            return Ok(terminated);
+            return Ok((status, terminated));
         }
         if cancelled.load(Ordering::Acquire) && !terminated {
             terminate_group(child);
@@ -2557,7 +2818,8 @@ fn aggregate_result(
         "status": status.as_str(),
         "scanned_files": results.iter().map(|result| result.scanned_files).sum::<u64>(),
         "scanned_dirs": results.iter().map(|result| result.scanned_dirs).sum::<u64>(),
-        "infected_count": threats.len(),
+        // One file can be flagged by ClamAV and YARA-X; count it once.
+        "infected_count": threats.iter().map(|threat| threat.file_path.as_str()).collect::<HashSet<_>>().len(),
         "threat_details": threats,
         "infected_files": results.iter().flat_map(|result| result.infected_files.clone()).collect::<Vec<_>>(),
         "stdout": results.iter().map(|result| result.stdout.as_str()).collect::<Vec<_>>().join("\n"),
@@ -2949,13 +3211,22 @@ fn class_match(pattern: &[char], open: usize, value: Option<char>) -> Option<(us
 }
 
 fn glob_regex(pattern: &str) -> String {
+    glob_regex_with(pattern, ".*", ".", false)
+}
+
+/// Wildcards that stay inside one path segment, for folder name rules.
+fn segment_glob_regex(pattern: &str) -> String {
+    glob_regex_with(pattern, "[^/]*", "[^/]", true)
+}
+
+fn glob_regex_with(pattern: &str, any: &str, one: &str, segment: bool) -> String {
     let characters = pattern.chars().collect::<Vec<_>>();
     let mut output = String::from("^");
     let mut index = 0;
     while index < characters.len() {
         match characters[index] {
-            '*' => output.push_str(".*"),
-            '?' => output.push('.'),
+            '*' => output.push_str(any),
+            '?' => output.push_str(one),
             '[' if class_end(&characters, index).is_some() => {
                 let end = class_end(&characters, index).expect("checked class end");
                 output.push('[');
@@ -2963,6 +3234,14 @@ fn glob_regex(pattern: &str) -> String {
                 if characters.get(class_index) == Some(&'!') {
                     output.push('^');
                     class_index += 1;
+                    if segment {
+                        // A leading `]` stays first so it remains a literal.
+                        if characters.get(class_index) == Some(&']') {
+                            output.push(']');
+                            class_index += 1;
+                        }
+                        output.push('/');
+                    }
                 }
                 for (offset, character) in characters[class_index..=end].iter().enumerate() {
                     if *character == '\\' || (*character == '^' && offset == 0) {
@@ -2983,16 +3262,73 @@ fn glob_regex(pattern: &str) -> String {
     output.push('$');
     output
 }
-fn directory_regex(pattern: &str) -> String {
-    if pattern.contains('/') || pattern.contains('\\') {
-        glob_regex(pattern)
+fn file_exclusion_regex(pattern: &str) -> OsString {
+    let path = if pattern.starts_with('/') {
+        PathBuf::from(pattern)
+    } else if let Some(path) = pattern
+        .starts_with("file://")
+        .then(|| crate::common::path_from_wire(pattern).ok())
+        .flatten()
+    {
+        path
     } else {
-        format!(
-            "(^|.*/){}(/|$)",
-            glob_regex(pattern)
+        return glob_regex(pattern).into();
+    };
+
+    let mut regex = vec![b'^'];
+    push_escaped(&mut regex, path.as_os_str().as_bytes());
+    if regex.ends_with(b"/") {
+        regex.push(b'.');
+        regex.push(b'*');
+    } else {
+        regex.extend_from_slice(b"(/|$)");
+    }
+    OsString::from_vec(regex)
+}
+
+/// A folder name rule such as `build` only skips folders below the scan
+/// target, never the target or its parents, the way `clamscan -r` users
+/// expect. Rules with a path keep matching the full path.
+fn directory_regex(pattern: &str, target: &Path) -> OsString {
+    if !is_name_rule(pattern) {
+        return glob_regex(pattern).into();
+    }
+    let mut regex = vec![b'^'];
+    let target = target.as_os_str().as_bytes();
+    let end = target
+        .iter()
+        .rposition(|byte| *byte != b'/')
+        .map_or(0, |index| index + 1);
+    push_escaped(&mut regex, &target[..end]);
+    regex.extend_from_slice(b"/(.*/)?");
+    // The name must cover a whole, non-empty folder name, so a rule such as
+    // `*` never matches the target itself (`/` or a target with a trailing
+    // slash).
+    if pattern.chars().all(|character| character == '*') {
+        regex.extend_from_slice(b"[^/]+");
+    } else {
+        regex.extend_from_slice(
+            segment_glob_regex(pattern)
                 .trim_start_matches('^')
                 .trim_end_matches('$')
-        )
+                .as_bytes(),
+        );
+    }
+    regex.extend_from_slice(b"(/|$)");
+    OsString::from_vec(regex)
+}
+
+/// A rule that names a folder or file rather than a path.
+fn is_name_rule(pattern: &str) -> bool {
+    !pattern.contains('/') && !pattern.contains('\\')
+}
+
+fn push_escaped(regex: &mut Vec<u8>, bytes: &[u8]) {
+    for byte in bytes.iter().copied() {
+        if br"\.^$*+?()[]{}|".contains(&byte) {
+            regex.push(b'\\');
+        }
+        regex.push(byte);
     }
 }
 
@@ -3292,6 +3628,7 @@ mod tests {
             stderr: String::new(),
             exit_code,
             cancelled: false,
+            termination_diagnostic: String::new(),
             evidence,
         }
     }
@@ -3456,6 +3793,8 @@ mod tests {
                     files_scanned_total: 0,
                     total_estimate: None,
                     estimate_approximate: false,
+                    yara_files_scanned: None,
+                    yara_files_total: None,
                 },
             };
             reporter.snapshot();
@@ -3557,6 +3896,7 @@ mod tests {
                 stderr: stderr_text,
                 exit_code,
                 cancelled,
+                termination_diagnostic: String::new(),
                 evidence,
             },
             progress,
@@ -4072,6 +4412,8 @@ mod tests {
                 files_scanned_total: 0,
                 total_estimate: None,
                 estimate_approximate: false,
+                yara_files_scanned: None,
+                yara_files_total: None,
             },
         }
     }
@@ -4183,5 +4525,267 @@ mod tests {
             ),
             None
         );
+    }
+
+    fn private_scan_file_context() -> (tempfile::TempDir, Context) {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let ctx = Context::with_paths(crate::common::Paths {
+            home: directory.path().to_path_buf(),
+            config_dir: directory.path().join("config"),
+            data_dir: directory.path().join("data"),
+        })
+        .expect("context");
+        fs::create_dir_all(&ctx.paths.data_dir).expect("data dir");
+        (directory, ctx)
+    }
+
+    #[test]
+    fn private_scan_files_leave_names_held_by_another_scan_alone() {
+        let (_directory, ctx) = private_scan_file_context();
+        let pid = std::process::id();
+        let held = ctx
+            .paths
+            .data_dir
+            .join(format!(".clamui-clamdscan-{pid}-ab-7.list"));
+        let expected = ctx
+            .paths
+            .data_dir
+            .join(format!(".clamui-clamdscan-{pid}-ab-8.list"));
+        fs::write(&held, b"other scan\n").expect("held file");
+
+        let mut candidates = [(0xab, 7), (0xab, 8)].into_iter();
+        let (path, mut file) = create_private_scan_file_with(&ctx, "list", || {
+            candidates.next().expect("at most two candidates")
+        })
+        .expect("retry with the second candidate");
+        file.write_all(b"/srv/scan\n").expect("file list");
+
+        assert_eq!(path, expected);
+        assert_eq!(fs::read(path).expect("list"), b"/srv/scan\n");
+        assert_eq!(fs::read(held).expect("held file kept"), b"other scan\n");
+    }
+
+    #[test]
+    fn private_scan_file_returns_already_exists_after_sixteen_retries() {
+        let (_directory, ctx) = private_scan_file_context();
+        let pid = std::process::id();
+        let held: Vec<_> = (0..=16)
+            .map(|sequence| {
+                ctx.paths
+                    .data_dir
+                    .join(format!(".clamui-clamdscan-{pid}-ab-{sequence}.list"))
+            })
+            .collect();
+        for path in &held {
+            fs::write(path, b"other scan\n").expect("held file");
+        }
+
+        let mut candidates = (0..=16).map(|sequence| (0xab, sequence));
+        let error = create_private_scan_file_with(&ctx, "list", || {
+            candidates
+                .next()
+                .expect("initial attempt and at most sixteen retries")
+        })
+        .expect_err("every candidate is held");
+
+        assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+        assert!(candidates.next().is_none(), "must use all sixteen retries");
+        for path in held {
+            assert_eq!(fs::read(path).expect("held file kept"), b"other scan\n");
+        }
+    }
+
+    #[test]
+    fn production_private_scan_writers_use_timestamped_sequence_names() {
+        let (_directory, ctx) = private_scan_file_context();
+        let start = REQUEST_SEQUENCE.load(Ordering::Relaxed);
+        let target = PathBuf::from("/srv/scan");
+        let list = write_private_file_list(&ctx, [&target]).expect("file list");
+        let conf = write_private_scan_file(&ctx, "conf", |file| file.write_all(b"LogVerbose no\n"))
+            .expect("scan file");
+        let end = REQUEST_SEQUENCE.load(Ordering::Relaxed);
+        let prefix = format!(".clamui-clamdscan-{}-", std::process::id());
+        let sequence = |path: &Path, extension: &str| {
+            assert_eq!(path.parent(), Some(ctx.paths.data_dir.as_path()));
+            assert_eq!(path.extension().and_then(OsStr::to_str), Some(extension));
+            let (nanos, sequence) = path
+                .file_stem()
+                .and_then(OsStr::to_str)
+                .and_then(|name| name.strip_prefix(&prefix))
+                .and_then(|name| name.split_once('-'))
+                .expect("process prefix, timestamp and sequence");
+            assert!(u128::from_str_radix(nanos, 16).expect("hex nanoseconds") > 0);
+            let sequence = sequence.parse::<u64>().expect("decimal sequence");
+            assert!((start..end).contains(&sequence));
+            sequence
+        };
+
+        assert!(sequence(&list, "list") < sequence(&conf, "conf"));
+        assert_eq!(fs::read(list).expect("list"), b"/srv/scan\n");
+        assert_eq!(fs::read(conf).expect("conf"), b"LogVerbose no\n");
+    }
+}
+
+#[cfg(test)]
+mod clamscan_exclusion_tests {
+    use super::*;
+
+    #[test]
+    fn clamscan_uses_literal_regexes_for_exact_exclusion_paths() {
+        let temp = tempfile::tempdir().unwrap();
+        let context = Context::with_paths(crate::common::Paths {
+            home: temp.path().join("home"),
+            config_dir: temp.path().join("config"),
+            data_dir: temp.path().join("data"),
+        })
+        .unwrap();
+        let mut exclusions = Exclusions::default();
+        append_exclusions(
+            &mut exclusions,
+            &json!([
+                {"type": "file", "pattern": "/tmp/literal[1]*.com"},
+                {"type": "file", "pattern": "file:///tmp/raw%FF.com"},
+                {"type": "file", "pattern": "*.log"}
+            ]),
+        );
+        let args = clamscan_arguments(&context, Path::new("/tmp"), true, false, &exclusions);
+        let regexes = args
+            .windows(2)
+            .filter(|pair| pair[0] == "--exclude")
+            .map(|pair| pair[1].as_bytes())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            regexes,
+            [
+                br"^/tmp/literal\[1\]\*\.com(/|$)".as_slice(),
+                b"^/tmp/raw\xff\\.com(/|$)",
+                br"^.*\.log$",
+            ]
+        );
+    }
+
+    /// Folders `find` would skip for the `--exclude-dir` rules clamscan gets.
+    fn clamscan_skipped_dirs(target: &Path, exclusions: &Exclusions) -> Vec<PathBuf> {
+        let home = tempfile::tempdir().expect("home");
+        let context = Context::with_paths(crate::common::Paths {
+            home: home.path().to_path_buf(),
+            config_dir: home.path().join("config"),
+            data_dir: home.path().join("data"),
+        })
+        .expect("context");
+        let args = clamscan_arguments(&context, target, true, false, exclusions);
+        let mut skipped = Vec::new();
+        for pair in args.windows(2).filter(|pair| pair[0] == "--exclude-dir") {
+            // clamscan searches the path for the rule, find matches it whole.
+            let mut search = OsString::from(".*(");
+            search.push(&pair[1]);
+            search.push(").*");
+            let output = std::process::Command::new("find")
+                .arg(target)
+                .args(["-regextype", "posix-extended", "-type", "d", "-regex"])
+                .arg(search)
+                .output()
+                .expect("find");
+            skipped.extend(
+                String::from_utf8_lossy(&output.stdout)
+                    .lines()
+                    .map(PathBuf::from),
+            );
+        }
+        skipped.sort();
+        skipped
+    }
+
+    #[test]
+    fn folder_name_rules_skip_only_folders_below_the_scan_target() {
+        let temp = tempfile::tempdir().expect("temporary directory");
+        let target = temp.path().join("proj/build/release");
+        fs::create_dir_all(target.join("src/build/out")).expect("folders");
+        fs::write(target.join("eicar.com"), b"test").expect("file");
+        fs::write(target.join("src/build/out/skipped"), b"test").expect("file");
+        let exclusions = Exclusions {
+            directories: vec!["build".to_owned()],
+            patterns: Vec::new(),
+        };
+
+        assert_eq!(
+            clamscan_skipped_dirs(&target, &exclusions),
+            [target.join("src/build"), target.join("src/build/out")]
+        );
+        let count = count_targets(
+            &target,
+            &exclusions,
+            &AtomicBool::new(false),
+            TraversalMode::CountOnly,
+            true,
+        )
+        .expect("count");
+        assert_eq!(count.files, 1);
+    }
+
+    #[test]
+    fn a_scan_target_named_like_a_folder_rule_is_still_scanned() {
+        let temp = tempfile::tempdir().expect("temporary directory");
+        let target = temp.path().join("build");
+        fs::create_dir_all(&target).expect("folder");
+        fs::write(target.join("eicar.com"), b"test").expect("file");
+        let exclusions = Exclusions {
+            directories: vec!["build".to_owned()],
+            patterns: Vec::new(),
+        };
+
+        assert!(clamscan_skipped_dirs(&target, &exclusions).is_empty());
+        let count = count_targets(
+            &target,
+            &exclusions,
+            &AtomicBool::new(false),
+            TraversalMode::CountOnly,
+            true,
+        )
+        .expect("count");
+        assert_eq!(count.files, 1);
+    }
+
+    #[test]
+    fn a_wildcard_folder_rule_never_matches_the_scan_target_itself() {
+        let matches = |pattern: &str, target: &str, path: &str| {
+            let regex = directory_regex(pattern, Path::new(target));
+            regex::Regex::new(regex.to_str().expect("utf-8 regex"))
+                .expect("regex")
+                .is_match(path)
+        };
+
+        assert!(!matches("*", "/", "/"));
+        assert!(matches("*", "/", "/etc"));
+        assert!(!matches("*", "/tmp/proj/", "/tmp/proj/"));
+        assert!(!matches("*", "/tmp/proj/", "/tmp/proj"));
+        assert!(matches("*", "/tmp/proj/", "/tmp/proj/sub"));
+        assert!(!matches("b?ild*", "/tmp/proj", "/tmp/proj/b/ild"));
+        assert!(matches("b?ild*", "/tmp/proj", "/tmp/proj/src/build-x/out"));
+        assert!(!matches("a[!z]b", "/project", "/project/a/b"));
+        assert!(matches("a[!z]b", "/project", "/project/src/axb"));
+        assert!(!matches("a[!]]b", "/project", "/project/a/b"));
+        assert!(matches("a[!]]b", "/project", "/project/axb"));
+    }
+
+    #[test]
+    fn folder_path_rules_still_match_the_full_path() {
+        let temp = tempfile::tempdir().expect("temporary directory");
+        let target = temp.path().join("proj/build");
+        fs::create_dir_all(&target).expect("folder");
+        fs::write(target.join("file"), b"test").expect("file");
+        let exclusions = Exclusions {
+            directories: vec![temp.path().join("proj").to_string_lossy().into_owned()],
+            patterns: Vec::new(),
+        };
+        let count = count_targets(
+            &target,
+            &exclusions,
+            &AtomicBool::new(false),
+            TraversalMode::CountOnly,
+            true,
+        )
+        .expect("count");
+        assert_eq!(count.files, 0);
     }
 }

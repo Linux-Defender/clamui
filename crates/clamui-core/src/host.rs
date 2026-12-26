@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 use std::process::Stdio;
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 const DATABASE_SUFFIXES: [&str; 3] = ["cvd", "cld", "cud"];
@@ -104,7 +105,7 @@ pub fn host_binary(binary: &str) -> Option<String> {
             }
         }
     }
-    fallback_binary_paths(binary)
+    fallback_binary_paths(binary, nixos_host())
         .into_iter()
         .find(|candidate| host_regular_executable(candidate))
 }
@@ -113,14 +114,19 @@ pub fn host_binary(binary: &str) -> Option<String> {
 ///
 /// Minimal installs (for example the openSUSE Tumbleweed Minimal VM image) do
 /// not ship `which`, so package-manager binaries such as `/usr/bin/zypper`
-/// must still be found without it.
-fn fallback_binary_paths(binary: &str) -> [String; 4] {
-    [
+/// must still be found without it. NixOS links its system tools from the
+/// current system generation instead.
+fn fallback_binary_paths(binary: &str, nixos_host: bool) -> Vec<String> {
+    let mut paths = vec![
         format!("/usr/sbin/{binary}"),
         format!("/usr/bin/{binary}"),
         format!("/sbin/{binary}"),
         format!("/bin/{binary}"),
-    ]
+    ];
+    if nixos_host {
+        paths.push(format!("{}/{binary}", crate::host_probe::NIXOS_SYSTEM_BIN));
+    }
+    paths
 }
 
 fn host_regular_executable(path: &str) -> bool {
@@ -724,6 +730,86 @@ pub(crate) fn distro() -> Option<Distro> {
     parse_distro(&source)
 }
 
+/// Removes one pair of matching quotes. A value with an unpaired quote stays
+/// as it is, so an invalid ID does not pass as a valid one.
+fn unquote(value: &str) -> &str {
+    for quote in ['"', '\''] {
+        if let Some(inner) = value
+            .strip_prefix(quote)
+            .and_then(|rest| rest.strip_suffix(quote))
+        {
+            return inner;
+        }
+    }
+    value
+}
+
+fn os_release_values(source: &str) -> BTreeMap<&str, String> {
+    source
+        .lines()
+        .filter_map(|line| {
+            line.split_once('=')
+                .map(|(key, value)| (key.trim(), unquote(value.trim()).to_ascii_lowercase()))
+        })
+        .collect()
+}
+
+/// What the host's os-release says about NixOS. Only the exact `ID` counts,
+/// as in [`parse_distro`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostOs {
+    NixOs,
+    Other,
+    /// No os-release could be read, so the host is not identified.
+    Unknown,
+}
+
+pub(crate) fn host_os_from(source: Option<&str>) -> HostOs {
+    let Some(source) = source else {
+        return HostOs::Unknown;
+    };
+    match os_release_values(source).get("ID").map(|id| id.trim()) {
+        Some("nixos") => HostOs::NixOs,
+        // Without a usable ID the host is not identified.
+        None | Some("") => HostOs::Unknown,
+        Some(id)
+            if !id.bytes().all(|byte| {
+                byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"._-".contains(&byte)
+            }) =>
+        {
+            HostOs::Unknown
+        }
+        Some(_) => HostOs::Other,
+    }
+}
+
+/// The host system, read once from os-release (`/etc/os-release`, then
+/// `/usr/lib/os-release`). In Flatpak the host's file is read, not the
+/// runtime's.
+pub fn host_os() -> HostOs {
+    static HOST_OS: OnceLock<HostOs> = OnceLock::new();
+    *HOST_OS.get_or_init(|| {
+        let source = if is_flatpak() {
+            fs::read_to_string("/run/host/os-release")
+                .ok()
+                .or_else(|| read_host_file("/etc/os-release").ok())
+                .or_else(|| read_host_file("/usr/lib/os-release").ok())
+        } else {
+            fs::read_to_string("/etc/os-release")
+                .ok()
+                .or_else(|| fs::read_to_string("/usr/lib/os-release").ok())
+        };
+        host_os_from(source.as_deref())
+    })
+}
+
+/// True when the host runs NixOS. There the ClamAV configuration comes from
+/// the declarative system configuration (`services.clamav`), so ClamUI shows
+/// it read-only and never offers to install a helper package.
+pub fn nixos_host() -> bool {
+    host_os() == HostOs::NixOs
+}
+
 /// Resolve a distribution family from an os-release document.
 ///
 /// Only the exact `ID` is authoritative; `ID_LIKE` is deliberately ignored so
@@ -731,17 +817,7 @@ pub(crate) fn distro() -> Option<Distro> {
 /// misdetected (e.g. transactional openSUSE MicroOS/Aeon, which use
 /// `transactional-update` instead of `zypper`).
 pub(crate) fn parse_distro(source: &str) -> Option<Distro> {
-    let values = source
-        .lines()
-        .filter_map(|line| {
-            line.split_once('=').map(|(key, value)| {
-                (
-                    key.trim(),
-                    value.trim().trim_matches('"').to_ascii_lowercase(),
-                )
-            })
-        })
-        .collect::<BTreeMap<_, _>>();
+    let values = os_release_values(source);
     match values.get("ID").map(String::as_str) {
         Some("debian" | "ubuntu" | "linuxmint" | "pop") => Some(Distro::Debian),
         Some("fedora")
@@ -883,7 +959,10 @@ pub fn battery_observation() -> BatteryObservation {
     // "plugged in". A known online AC adapter always wins over a concurrently
     // stale Discharging battery status. Charge remains independently observed
     // so callers can accurately explain an actual battery skip.
-    let root = Path::new("/sys/class/power_supply");
+    battery_observation_in(Path::new("/sys/class/power_supply"))
+}
+
+fn battery_observation_in(root: &Path) -> BatteryObservation {
     let Ok(entries) = fs::read_dir(root) else {
         return BatteryObservation {
             on_battery: false,
@@ -896,6 +975,14 @@ pub fn battery_observation() -> BatteryObservation {
     let mut charge_count = 0_u32;
     for entry in entries.flatten() {
         let path = entry.path();
+        // Peripherals such as HID mice and keyboards report scope=Device and
+        // say nothing about how the system itself is powered.
+        if fs::read_to_string(path.join("scope"))
+            .ok()
+            .is_some_and(|value| value.trim().eq_ignore_ascii_case("device"))
+        {
+            continue;
+        }
         let kind = fs::read_to_string(path.join("type"))
             .ok()
             .map(|value| value.trim().to_owned());
@@ -1065,13 +1152,17 @@ PRETTY_NAME="openSUSE Leap 16.0"
     #[test]
     fn host_binary_fallback_covers_usr_bin_and_bin() {
         assert_eq!(
-            fallback_binary_paths("zypper"),
+            fallback_binary_paths("zypper", false),
             [
                 "/usr/sbin/zypper",
                 "/usr/bin/zypper",
                 "/sbin/zypper",
                 "/bin/zypper",
             ]
+        );
+        assert_eq!(
+            fallback_binary_paths("freshclam", true).last().unwrap(),
+            "/run/current-system/sw/bin/freshclam"
         );
     }
 
@@ -1086,6 +1177,36 @@ PRETTY_NAME="openSUSE Leap 16.0"
         let derivative =
             "ID=\"opensuse-microos\"\nID_LIKE=\"suse opensuse opensuse-tumbleweed microos\"\n";
         assert_eq!(parse_distro(derivative), None);
+    }
+
+    #[test]
+    fn unreadable_os_release_leaves_the_host_unknown() {
+        assert_eq!(host_os_from(None), HostOs::Unknown);
+        assert_eq!(host_os_from(Some("ID=nixos\n")), HostOs::NixOs);
+        assert_eq!(host_os_from(Some("ID=debian\n")), HostOs::Other);
+        assert_eq!(host_os_from(Some("")), HostOs::Unknown);
+        assert_eq!(host_os_from(Some("NAME=Linux\n")), HostOs::Unknown);
+        assert_eq!(host_os_from(Some("ID=\n")), HostOs::Unknown);
+        assert_eq!(host_os_from(Some("ID=\"Debian Linux\"\n")), HostOs::Unknown);
+        assert_eq!(host_os_from(Some("ID=fedora\n")), HostOs::Other);
+        assert_eq!(host_os_from(Some("ID='fedora'\n")), HostOs::Other);
+        assert_eq!(host_os_from(Some("ID=\"fedora\n")), HostOs::Unknown);
+        assert_eq!(host_os_from(Some("ID=nixos\"\n")), HostOs::Unknown);
+    }
+
+    #[test]
+    fn nixos_is_detected_from_the_exact_os_release_id() {
+        assert_eq!(
+            host_os_from(Some("NAME=NixOS\nID=nixos\nVERSION_ID=\"26.05\"\n")),
+            HostOs::NixOs
+        );
+        assert_eq!(host_os_from(Some("ID=\"nixos\"\n")), HostOs::NixOs);
+        assert_eq!(
+            host_os_from(Some("ID=debian\nID_LIKE=nixos\n")),
+            HostOs::Other
+        );
+        assert_eq!(host_os_from(Some(TUMBLEWEED_OS_RELEASE)), HostOs::Other);
+        assert_eq!(parse_distro("ID=nixos\n"), None);
     }
 
     #[test]
@@ -1171,5 +1292,71 @@ PRETTY_NAME="openSUSE Leap 16.0"
                 .expect("inventory large database directory");
         assert_eq!(inventory.files, 6_000);
         assert!(inventory.latest_modified_unix.is_some());
+    }
+}
+
+#[cfg(test)]
+mod battery_tests {
+    use super::battery_observation_in;
+    use std::fs;
+    use std::path::Path;
+
+    fn supply(root: &Path, name: &str, fields: &[(&str, &str)]) {
+        let dir = root.join(name);
+        fs::create_dir_all(&dir).unwrap();
+        for (field, value) in fields {
+            fs::write(dir.join(field), format!("{value}\n")).unwrap();
+        }
+    }
+
+    #[test]
+    fn regression_device_scoped_hid_battery_is_not_the_system_battery() {
+        // A wireless mouse on a desktop without a Mains entry.
+        let root = tempfile::tempdir().unwrap();
+        supply(
+            root.path(),
+            "hid-00:11:22:33:44:55-battery",
+            &[
+                ("type", "Battery"),
+                ("scope", "Device"),
+                ("status", "Discharging"),
+                ("capacity", "40"),
+            ],
+        );
+        let observation = battery_observation_in(root.path());
+        assert!(!observation.on_battery);
+        assert_eq!(observation.charge_percent, None);
+    }
+
+    #[test]
+    fn system_battery_still_counts_next_to_a_device_battery() {
+        let root = tempfile::tempdir().unwrap();
+        supply(
+            root.path(),
+            "BAT0",
+            &[
+                ("type", "Battery"),
+                ("status", "Discharging"),
+                ("capacity", "80"),
+            ],
+        );
+        supply(
+            root.path(),
+            "hid-mouse-battery",
+            &[
+                ("type", "Battery"),
+                ("scope", "Device"),
+                ("status", "Discharging"),
+                ("capacity", "10"),
+            ],
+        );
+        supply(
+            root.path(),
+            "hid-dock-usb",
+            &[("type", "USB"), ("scope", "Device"), ("online", "1")],
+        );
+        let observation = battery_observation_in(root.path());
+        assert!(observation.on_battery);
+        assert_eq!(observation.charge_percent, Some(80.0));
     }
 }

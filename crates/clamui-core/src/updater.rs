@@ -4,7 +4,7 @@ use crate::host::{
     detect_freshclam_conf_path, freshclam_database_dir, host_binary, run_host, FRESHCLAM_CONFIGS,
 };
 use crate::host_probe::run_limited_command;
-use crate::host_probe::ConfigOwner;
+use crate::host_probe::{nixos_tool, system_tool_paths, ConfigOwner, NIX_STORE};
 use crate::AppResult;
 use jiff::{
     civil::{Date, Time},
@@ -105,9 +105,13 @@ pub struct UpdateResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     failed_custom_source: Option<FailedCustomSource>,
     /// The freshclam service visibly replaced a database file after the
-    /// wake-up signal. Without it, a service update is only requested.
+    /// restart request. Without it, a service update is only requested.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     service_confirmed: bool,
+    /// The daily database was readable and current when the service was
+    /// asked to update, so an unconfirmed request still leaves it protected.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    service_database_current: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -141,6 +145,7 @@ impl UpdateResult {
             other_rate_limits: Vec::new(),
             failed_custom_source: None,
             service_confirmed: false,
+            service_database_current: false,
         }
     }
 
@@ -159,6 +164,7 @@ impl UpdateResult {
             other_rate_limits: Vec::new(),
             failed_custom_source: None,
             service_confirmed: false,
+            service_database_current: false,
         }
     }
 
@@ -177,6 +183,7 @@ impl UpdateResult {
             other_rate_limits: Vec::new(),
             failed_custom_source: None,
             service_confirmed: false,
+            service_database_current: false,
         }
     }
 
@@ -198,6 +205,7 @@ impl UpdateResult {
             other_rate_limits: Vec::new(),
             failed_custom_source: None,
             service_confirmed: false,
+            service_database_current: false,
         }
     }
 }
@@ -851,23 +859,24 @@ fn error_message(
             )
         };
     }
-    if [
-        "rate limit",
-        "rate-limit",
-        "rate limited",
-        "429",
-        "too many requests",
-        "temporarily blocked",
-        "blocked temporarily",
-    ]
-    .iter()
-    .any(|needle| lower.contains(needle))
-    {
+    let diagnostics = || diagnostic_lines(&output);
+    if diagnostics().any(|line| {
+        let message = diagnostic_message(line.trim());
+        message == "Forbidden; Blocked by CDN"
+            || message.ends_with(": Forbidden; Blocked by CDN")
+            || message.starts_with("FreshClam received error code 403 ")
+    }) {
+        return "Update blocked by CDN. This may be due to rate limiting. Please wait and try again later.".to_owned();
+    }
+    if diagnostics().any(|line| {
+        let message = diagnostic_message(line.trim());
+        message == "Too many requests; Retry later"
+            || message.ends_with(": Too many requests; Retry later")
+            || message.starts_with("FreshClam received error code 429 ")
+            || download_http_error(message).is_some_and(|(code, _)| code == 429)
+    }) {
         return "Update rate limited by mirror. Please wait a few minutes and try again."
             .to_owned();
-    }
-    if lower.contains("cloudfront") || lower.contains("cloudflare") {
-        return "Update blocked by CDN. This may be due to rate limiting. Please wait and try again later.".to_owned();
     }
     if lower.contains("mirror") && (lower.contains("down") || lower.contains("unavailable")) {
         return "ClamAV mirror is currently unavailable. Please try again later.".to_owned();
@@ -884,7 +893,12 @@ fn error_message(
     if lower.contains("not authorized") || lower.contains("authorization") {
         return "Authorization failed. Please try again and enter your password.".to_owned();
     }
-    if lower.contains("locked") || lower.contains("lock") {
+    if diagnostics().any(|line| {
+        let message = diagnostic_message(line.trim());
+        message.ends_with(" is locked by another process")
+            || message.ends_with(" is locked by another process.")
+            || message.starts_with("Failed to lock the log file ")
+    }) {
         return "Database is locked. Another freshclam instance may be running.".to_owned();
     }
     if lower.contains("permission denied") {
@@ -984,6 +998,7 @@ fn interpret_update_result(
             .collect(),
         failed_custom_source,
         service_confirmed: false,
+        service_database_current: false,
     }
 }
 
@@ -1075,7 +1090,7 @@ fn pidof_freshclam() -> Option<String> {
         })
 }
 
-/// The active freshclam unit, resolved right before the signal is sent.
+/// The active freshclam unit, resolved right before the restart is requested.
 fn active_service_unit() -> Option<&'static str> {
     SERVICE_NAMES.into_iter().find(|name| {
         run_host(
@@ -1089,10 +1104,9 @@ fn active_service_unit() -> Option<&'static str> {
     })
 }
 
-const SIGNAL_TIMEOUT: Duration = Duration::from_secs(10);
-/// Covers the authorization dialog of the elevated attempt.
-const SIGNAL_AUTH_TIMEOUT: Duration = Duration::from_secs(120);
-const SIGNAL_OUTPUT_LIMIT: usize = 4096;
+/// Covers interactive authorization by the session polkit agent.
+const RESTART_AUTH_TIMEOUT: Duration = Duration::from_secs(120);
+const RESTART_OUTPUT_LIMIT: usize = 4096;
 
 /// How long the service path waits for a stale database to change.
 #[derive(Clone, Copy, Debug)]
@@ -1154,9 +1168,9 @@ fn read_daily_signatures(
         .max_by_key(|signatures| signatures.version)
 }
 
-/// Turns an accepted wake-up signal into an update result.
+/// Turns an accepted restart request into an update result.
 ///
-/// The service updates asynchronously, so the signal alone proves nothing.
+/// The service updates asynchronously, so acceptance of the restart does not confirm an update.
 /// A current database is reported as requested. A stale one must get a newer
 /// daily signature version within the wait; otherwise the result is a
 /// warning instead of a misleading success (#456).
@@ -1173,10 +1187,13 @@ fn await_service_update(
     let Some(before) = before else {
         return result;
     };
-    let age_days = std::time::SystemTime::now()
-        .duration_since(before.built)
-        .map_or(0, |age| age.as_secs() / 86_400);
+    // A build time in the future (a wrong clock) leaves the age unknown.
+    let Ok(age) = std::time::SystemTime::now().duration_since(before.built) else {
+        return result;
+    };
+    let age_days = age.as_secs() / 86_400;
     if age_days <= STALE_DATABASE_DAYS {
+        result.service_database_current = true;
         return result;
     }
     let seconds = wait.timeout.as_secs().to_string();
@@ -1243,35 +1260,26 @@ fn await_service_update(
     result
 }
 
-/// What became of the wake-up signal.
+/// Result of requesting a restart.
 #[derive(Debug, PartialEq)]
-enum ServiceSignal {
+enum ServiceRestart {
     Sent(String),
     Failed(String),
-    /// The job was cancelled. Once the elevated command may already have
+    /// The job was cancelled. Once the restart request may already have
     /// reached systemd, the note says so instead of promising nothing was sent.
     Cancelled(String),
 }
 
-/// Wakes the running service for an update unless the job was cancelled.
-///
-/// systemd delivers the signal to the main process of the unit at the moment
-/// of delivery, so a service that restarted meanwhile, even during the
-/// authorization dialog, never gets it at a stale PID. `--kill-who` is the
-/// systemd 249 spelling; newer releases accept it as a prefix of
-/// `--kill-whom`. The direct attempt runs through `run`; the authorized one
-/// through `elevate`, only with the verified paths from `elevation`. Both
-/// stop on a cancel.
-fn signal_current_service(
+/// Queues a restart of the resolved freshclam unit. systemd requests polkit
+/// authorization for manage-units if needed. Database confirmation is asynchronous.
+fn restart_current_service(
     ctx: &Context,
     cancelled: &std::sync::atomic::AtomicBool,
     resolve_unit: impl FnOnce() -> Option<&'static str>,
-    elevation: impl FnOnce() -> Option<Result<Elevation, String>>,
     run: impl FnOnce(&[&str]) -> crate::host_probe::LimitedCommandOutput,
-    elevate: impl FnOnce(Elevation, &[&str]) -> crate::host_probe::LimitedCommandOutput,
-) -> ServiceSignal {
+) -> ServiceRestart {
     let is_cancelled = || cancelled.load(std::sync::atomic::Ordering::Acquire);
-    let nothing_sent = || ServiceSignal::Cancelled(String::new());
+    let nothing_sent = || ServiceRestart::Cancelled(String::new());
     if is_cancelled() {
         return nothing_sent();
     }
@@ -1280,139 +1288,67 @@ fn signal_current_service(
         return nothing_sent();
     }
     let Some(unit) = unit else {
-        return ServiceSignal::Failed(crate::i18n::translate(
+        return ServiceRestart::Failed(crate::i18n::translate(
             ctx,
             // Translators: Keep `freshclam` unchanged.
             "Could not find the running freshclam service",
         ));
     };
     let sent = || {
-        ServiceSignal::Sent(
+        ServiceRestart::Sent(
             crate::i18n::translate(
                 ctx,
                 // Translators: Keep `freshclam` unchanged; preserve `{unit}` as the systemd service name.
-                "Update signal sent to the freshclam service ({unit})",
+                "Restart requested for the freshclam service ({unit})",
             )
             .replace("{unit}", unit),
         )
     };
-    let kill = ["kill", "--kill-who=main", "--signal=SIGUSR1", unit];
-    let direct = run(&[&["--no-ask-password"], &kill[..]].concat());
-    if direct.cancelled {
-        return nothing_sent();
-    }
-    if direct.code == Some(0) {
-        return sent();
-    }
-    let failed = |output: &crate::host_probe::LimitedCommandOutput| {
-        ServiceSignal::Failed(match output.code {
-            _ if output.timed_out => "Failed to send signal: timed out".to_owned(),
-            Some(code) => format!("Failed to send signal: exit code {code}"),
-            None => "Failed to send signal: the command did not finish".to_owned(),
-        })
-    };
-    if is_cancelled() {
-        return nothing_sent();
-    }
-    let elevation = elevation();
-    if is_cancelled() {
-        return nothing_sent();
-    }
-    let elevation = match elevation {
-        None => return failed(&direct),
-        Some(Err(message)) => return ServiceSignal::Failed(message),
-        Some(Ok(elevation)) => elevation,
-    };
-    let elevated = elevate(elevation, &kill);
-    if elevated.cancelled {
-        // After authorization the command runs as root, beyond the reach of
-        // the cancel; it may already have reached systemd.
-        return ServiceSignal::Cancelled(crate::i18n::translate(
+    let output = run(&["--no-block", "restart", unit]);
+    if output.cancelled {
+        return ServiceRestart::Cancelled(crate::i18n::translate(
             ctx,
             // Translators: Keep `freshclam` unchanged.
-            "Cancelled after administrator authorization was requested. The update signal may already have been sent to the freshclam service.",
+            "Cancelled after requesting a restart. The freshclam service may already have been restarted.",
         ));
     }
-    if elevated.code == Some(0) {
-        sent()
+    if output.code == Some(0) && !output.timed_out {
+        return sent();
+    }
+    ServiceRestart::Failed(match output.code {
+        _ if output.timed_out => "systemctl restart: timed out".to_owned(),
+        Some(code) => format!("systemctl restart: exit code {code}"),
+        None => "systemctl restart: command did not finish".to_owned(),
+    })
+}
+
+/// Whether a FreshClam configuration, or the file a link of it resolves to,
+/// belongs to the detected installation. Distribution installs use the
+/// system config directories; NixOS links the generated files there from
+/// /nix/store. Other installs keep their configuration below their prefix.
+fn config_belongs_to_installation(
+    path: &Path,
+    prefix: &str,
+    distro_installation: bool,
+    nixos_installation: bool,
+) -> bool {
+    if distro_installation {
+        path.starts_with("/etc")
+            || path.starts_with("/usr/etc")
+            || (nixos_installation && path.starts_with(NIX_STORE))
     } else {
-        failed(&elevated)
+        path.starts_with(prefix)
     }
 }
 
-const TRUSTED_SYSTEMCTL_PATHS: [&str; 2] = ["/usr/bin/systemctl", "/bin/systemctl"];
-
-/// The verified absolute programs for the authorized `systemctl` call.
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct Elevation {
-    pkexec: &'static str,
-    systemctl: &'static str,
-}
-
-/// Picks the programs that run as root. Only `/usr/bin/pkexec` and a
-/// `systemctl` in `/usr/bin` or `/bin` that pass `trusted` qualify; nothing
-/// found on `PATH` does. `None` means pkexec is not installed at all, so
-/// there is no authorization to ask for. An installed but unverified pkexec
-/// or systemctl is an error: the call is not made.
-fn resolve_elevation(
-    ctx: &Context,
-    trusted: impl Fn(&str) -> bool,
-    pkexec_installed: impl FnOnce() -> bool,
-) -> Option<Result<Elevation, String>> {
-    use crate::host_probe::PKEXEC_PATH;
-    let untrusted = || {
-        Err(crate::i18n::translate(
-            ctx,
-            // Translators: Keep `pkexec`, `systemctl`, `/usr/bin` and `/bin` unchanged.
-            "Administrator authorization was not requested: pkexec and systemctl must be trusted system programs in /usr/bin or /bin.",
-        ))
-    };
-    if !trusted(PKEXEC_PATH) {
-        return pkexec_installed().then(untrusted);
+/// The search path of the elevated update script. NixOS links its system
+/// tools from the current system generation instead of /usr/bin.
+fn update_script_path(nixos_host: bool) -> &'static str {
+    if nixos_host {
+        "/usr/bin:/usr/sbin:/bin:/sbin:/run/current-system/sw/bin"
+    } else {
+        "/usr/bin:/usr/sbin:/bin:/sbin"
     }
-    Some(
-        TRUSTED_SYSTEMCTL_PATHS
-            .into_iter()
-            .find(|path| trusted(path))
-            .map(|systemctl| Elevation {
-                pkexec: PKEXEC_PATH,
-                systemctl,
-            })
-            .map_or_else(untrusted, Ok),
-    )
-}
-
-/// Runs `systemctl <args>` through pkexec with verified paths. Where a
-/// trusted `timeout` exists, the privileged watchdog bounds the root process,
-/// as for the other administrator probes. Without one (BusyBox, uutils
-/// before 0.8) the command runs under plain pkexec, like the forced database
-/// update.
-fn elevated_systemctl(
-    elevation: Elevation,
-    args: &[&str],
-    cancelled: &std::sync::atomic::AtomicBool,
-) -> crate::host_probe::LimitedCommandOutput {
-    use crate::host_probe::{
-        run_limited_command_cancellable, run_privileged_probe, trusted_timeout_path,
-    };
-    // `run_privileged_probe` runs `/usr/bin/pkexec`, the only pkexec
-    // `resolve_elevation` accepts.
-    if let Some(timeout) = trusted_timeout_path(Some(cancelled)) {
-        return run_privileged_probe(
-            timeout,
-            elevation.systemctl,
-            args,
-            SIGNAL_OUTPUT_LIMIT,
-            cancelled,
-        );
-    }
-    run_limited_command_cancellable(
-        elevation.pkexec,
-        &[&[elevation.systemctl], args].concat(),
-        SIGNAL_AUTH_TIMEOUT,
-        SIGNAL_OUTPUT_LIMIT,
-        cancelled,
-    )
 }
 
 pub fn force_update_script() -> &'static str {
@@ -1554,7 +1490,7 @@ fn trusted_update_command(
     trusted: impl Fn(&str) -> bool,
     trusted_host_config: impl Fn(&str) -> Option<ConfigOwner>,
 ) -> AppResult<Command> {
-    let shell = ["/usr/bin/sh", "/bin/sh"]
+    let shell = system_tool_paths(&["/usr/bin/sh", "/bin/sh"], nixos_tool!("sh"))
         .into_iter()
         .find(|path| trusted(path))
         .ok_or("Administrator authorization requires a trusted system shell")?;
@@ -1581,16 +1517,16 @@ fn elevated_update_command(
 ) -> AppResult<Command> {
     use crate::host_probe::PKEXEC_PATH;
 
-    const READLINK: &str = "/usr/bin/readlink";
+    let readlink = system_tool_paths(&["/usr/bin/readlink"], nixos_tool!("readlink"))
+        .into_iter()
+        .find(|path| trusted(path));
     let explicit_owner = config
         .map(|path| {
             trusted_config(path)
                 .ok_or("Administrator authorization requires a trusted FreshClam configuration")
         })
         .transpose()?;
-    let resolved = trusted(READLINK)
-        .then(|| resolved_host_path(READLINK, freshclam))
-        .flatten();
+    let resolved = readlink.and_then(|readlink| resolved_host_path(readlink, freshclam));
     if resolved.as_deref().is_some_and(|path| !trusted(path)) {
         return Err("Administrator authorization requires a trusted FreshClam executable".into());
     }
@@ -1598,7 +1534,11 @@ fn elevated_update_command(
     let executable = Path::new(freshclam);
     let prefix = freshclam_prefix(executable);
     let is_distro_prefix = |prefix: &str| matches!(prefix, "/" | "/usr");
-    let distro_installation = resolved.is_some() && is_distro_prefix(prefix);
+    // A resolved store path only passed `trusted` as the FreshClam of the
+    // NixOS system generation, whose configuration lives in /etc.
+    let nixos_installation = resolved.is_some() && prefix.starts_with(NIX_STORE);
+    let distro_installation =
+        resolved.is_some() && (is_distro_prefix(prefix) || nixos_installation);
     let companion = (resolved.is_some() && (force || config.is_none()))
         .then(|| executable.with_file_name("clamconf"));
 
@@ -1607,14 +1547,16 @@ fn elevated_update_command(
         .and_then(Path::to_str)
         .filter(|path| trusted(path));
     let companion = if let Some(companion) = companion {
-        let target = resolved_host_path(READLINK, companion).filter(|path| trusted(path));
+        let target = readlink
+            .and_then(|readlink| resolved_host_path(readlink, companion))
+            .filter(|path| trusted(path));
         let target = target.filter(|path| {
             let path = Path::new(path);
             let target_prefix = freshclam_prefix(path);
             // The system tool directories can resolve through /usr on merged-/usr systems.
             path.parent() == executable.parent()
                 || (!prefix.is_empty() && prefix == target_prefix)
-                || (distro_installation && is_distro_prefix(target_prefix))
+                || (is_distro_prefix(prefix) && is_distro_prefix(target_prefix))
         });
         Some(target.ok_or("Cannot verify the matching clamconf for this FreshClam installation.")?)
     } else {
@@ -1627,18 +1569,14 @@ fn elevated_update_command(
         None
     };
     let belongs_to_installation = |path: &Path| {
-        if distro_installation {
-            // Distribution installs use the system config directories.
-            path.starts_with("/etc") || path.starts_with("/usr/etc")
-        } else {
-            path.starts_with(prefix)
-        }
+        config_belongs_to_installation(path, prefix, distro_installation, nixos_installation)
     };
     let matching_config = |path: &str| {
         if resolved.is_none()
             || prefix.is_empty()
             || !belongs_to_installation(Path::new(path))
-            || !resolved_host_path(READLINK, path)
+            || !readlink
+                .and_then(|readlink| resolved_host_path(readlink, path))
                 .is_some_and(|target| belongs_to_installation(Path::new(&target)))
         {
             return None;
@@ -1676,7 +1614,8 @@ fn elevated_update_command(
         }
     }
     let script = format!(
-        "PATH=/usr/bin:/usr/sbin:/bin:/sbin; export PATH\n{}",
+        "PATH={}; export PATH\n{}",
+        update_script_path(crate::host::nixos_host()),
         force_update_script()
     );
     let script_args = |mode, config: Option<&str>| {
@@ -1738,7 +1677,7 @@ fn elevated_update_command(
     let owner = explicit_owner.or_else(|| selected.map(|(_, owner)| *owner));
     let mut args = Vec::new();
     if let Some(ConfigOwner::Service { uid, gid }) = owner {
-        let setpriv = ["/usr/bin/setpriv", "/bin/setpriv"]
+        let setpriv = system_tool_paths(&["/usr/bin/setpriv", "/bin/setpriv"], nixos_tool!("setpriv"))
             .into_iter()
             .find(|path| trusted(path))
             .ok_or("Administrator authorization requires a trusted setpriv for a service-owned FreshClam configuration")?;
@@ -2279,7 +2218,7 @@ pub fn dispatch(ctx: &Context, action: &str, args: Value) -> AppResult<Value> {
                 let (service, _) = freshclam_service();
                 if service == FreshclamServiceStatus::Running {
                     // Resolved once; the daily header is read before the
-                    // signal so a newer version from the service is visible.
+                    // restart so a newer version from the service is visible.
                     // A distro default directory is only a guess at where the
                     // service writes, so it cannot confirm an update.
                     let database_dir = availability.path.as_deref().and_then(|freshclam| {
@@ -2296,46 +2235,23 @@ pub fn dispatch(ctx: &Context, action: &str, args: Value) -> AppResult<Value> {
                         crate::host_probe::run_limited_command_cancellable(
                             "systemctl",
                             args,
-                            SIGNAL_TIMEOUT,
-                            SIGNAL_OUTPUT_LIMIT,
+                            RESTART_AUTH_TIMEOUT,
+                            RESTART_OUTPUT_LIMIT,
                             &job.cancelled,
                         )
                     };
-                    let elevation = || {
-                        resolve_elevation(
-                            ctx,
-                            |path| {
-                                crate::host_probe::trusted_host_executable(
-                                    path,
-                                    Some(&job.cancelled),
-                                )
-                            },
-                            || host_binary("pkexec").is_some(),
-                        )
-                    };
-                    let elevate = |elevation: Elevation, args: &[&str]| {
-                        elevated_systemctl(elevation, args, &job.cancelled)
-                    };
-                    match signal_current_service(
-                        ctx,
-                        &job.cancelled,
-                        active_service_unit,
-                        elevation,
-                        run,
-                        elevate,
-                    ) {
-                        ServiceSignal::Cancelled(note) => {
+                    match restart_current_service(ctx, &job.cancelled, active_service_unit, run) {
+                        ServiceRestart::Cancelled(note) => {
                             let mut cancelled =
                                 UpdateResult::cancelled(String::new(), note.clone(), -1);
                             cancelled.update_method = UpdateMethod::ServiceSignal;
-                            // The notification shows that the signal may
-                            // already have been sent.
+                            // The restart may already have reached systemd.
                             if !note.is_empty() {
                                 cancelled.error_message = Some(note);
                             }
                             cancelled
                         }
-                        ServiceSignal::Sent(message) => {
+                        ServiceRestart::Sent(message) => {
                             let probe = |deadline| {
                                 database_dir.as_deref().and_then(|dir| {
                                     read_daily_signatures(dir, deadline, &job.cancelled)
@@ -2351,7 +2267,7 @@ pub fn dispatch(ctx: &Context, action: &str, args: Value) -> AppResult<Value> {
                                 ServiceWait::DEFAULT,
                             )
                         }
-                        ServiceSignal::Failed(error) => UpdateResult::error(
+                        ServiceRestart::Failed(error) => UpdateResult::error(
                             crate::i18n::translate(
                                 ctx,
                                 // Translators: Keep `sudo systemctl restart clamav-freshclam` unchanged and preserve `{error}` as the raw diagnostic.
@@ -2451,9 +2367,9 @@ fn freshclam_database_status(ctx: &Context, args: &[String]) -> Value {
 mod tests {
     use super::{
         await_service_update, interpret_result, localize_result, log_summary, pipe_output,
-        read_daily_signatures, resolve_elevation, run_update_command, signal_current_service,
-        validated_cooldown, DailySignatures, Elevation, ServiceSignal, ServiceWait, UpdateMethod,
-        UpdateOutputBuffer, UpdateResult, UpdateStatus, DAILY_PROBE_MAX,
+        read_daily_signatures, restart_current_service, run_update_command, validated_cooldown,
+        DailySignatures, ServiceRestart, ServiceWait, UpdateMethod, UpdateOutputBuffer,
+        UpdateResult, UpdateStatus, DAILY_PROBE_MAX,
     };
     use crate::{Context, Paths};
     use serde_json::json;
@@ -2555,6 +2471,37 @@ case "$2" in --datadir=*) printf staged > "${2#--datadir=}/daily.cvd" ;; esac
 
     fn root_config(trusted: impl Fn(&str) -> bool) -> impl Fn(&str) -> Option<super::ConfigOwner> {
         move |path| trusted(path).then_some(super::ConfigOwner::Root)
+    }
+
+    #[test]
+    fn nixos_configuration_links_into_the_store_belong_to_the_system_installation() {
+        use super::config_belongs_to_installation as belongs;
+        use std::path::Path;
+        let store = "/nix/store/aaa-clamav-1.4.3";
+        let etc = Path::new("/etc/clamav/freshclam.conf");
+        let generated = Path::new("/nix/store/bbb-freshclam.conf");
+        assert!(belongs(etc, store, true, true));
+        assert!(belongs(generated, store, true, true));
+        // Only the NixOS system installation accepts store targets.
+        assert!(!belongs(generated, "/usr", true, false));
+        assert!(belongs(etc, "/usr", true, false));
+        assert!(!belongs(etc, "/opt/clamav", false, false));
+        assert!(belongs(
+            Path::new("/opt/clamav/etc/freshclam.conf"),
+            "/opt/clamav",
+            false,
+            false
+        ));
+    }
+
+    #[test]
+    fn the_elevated_update_script_finds_nixos_system_tools() {
+        assert_eq!(
+            super::update_script_path(false),
+            "/usr/bin:/usr/sbin:/bin:/sbin"
+        );
+        assert!(super::update_script_path(true)
+            .ends_with(&format!(":{}", crate::host_probe::NIXOS_SYSTEM_BIN)));
     }
 
     #[test]
@@ -2811,7 +2758,7 @@ fi
         )
         .unwrap();
         let args: Vec<_> = command.get_args().collect();
-        assert_eq!(command.get_program(), "/usr/bin/pkexec");
+        assert_eq!(command.get_program(), crate::host_probe::PKEXEC_PATH);
         assert_eq!(args[0], "/usr/bin/sh");
         assert_eq!(args[5], freshclam.as_os_str());
         assert_eq!(args[6], "/etc/clamav/freshclam.conf");
@@ -2902,7 +2849,10 @@ fi
 
         std::fs::write(&config, "datadir \"/custom/clamav database\" # comment\n").unwrap();
         let authorized_command = command(true).expect("an explicit directory needs no clamconf");
-        assert_eq!(authorized_command.get_program(), "/usr/bin/pkexec");
+        assert_eq!(
+            authorized_command.get_program(),
+            crate::host_probe::PKEXEC_PATH
+        );
     }
 
     #[test]
@@ -2934,7 +2884,7 @@ fi
         )
         .expect("an unreadable trusted config must be left to the authorized process");
         let args: Vec<_> = command.get_args().collect();
-        assert_eq!(command.get_program(), "/usr/bin/pkexec");
+        assert_eq!(command.get_program(), crate::host_probe::PKEXEC_PATH);
         assert_eq!(args[4], "1");
         assert_eq!(args[6], config.as_os_str());
         assert_eq!(args[9], "");
@@ -3104,7 +3054,7 @@ fi
         let result = await_service_update(
             &ctx,
             "update",
-            "Update signal sent".to_owned(),
+            "Service restart requested".to_owned(),
             daily(databases.path()),
             |deadline| {
                 calls.push((Instant::now(), deadline));
@@ -3137,219 +3087,67 @@ fi
     }
 
     #[test]
-    fn service_signal_goes_to_the_unit_main_process_and_never_after_a_cancel() {
+    fn service_restart_targets_only_the_resolved_unit_and_respects_cancellation() {
         let root = tempfile::tempdir().unwrap();
         let ctx = context(root.path());
         ctx.update_settings(json!({"language": "en"})).unwrap();
         let unit = || Some("clamav-freshclam.service");
-        let trusted = Elevation {
-            pkexec: "/usr/bin/pkexec",
-            systemctl: "/usr/bin/systemctl",
-        };
-        let pkexec = || Some(Ok(trusted));
-        let denied = |_: &[&str]| limited(Some(1), false);
         let no_run = |_: &[&str]| -> crate::host_probe::LimitedCommandOutput {
-            panic!("a cancelled job sends no signal")
+            panic!("a cancelled job does not request a restart")
         };
-        let no_elevate = |_: Elevation, _: &[&str]| -> crate::host_probe::LimitedCommandOutput {
-            panic!("no authorization dialog")
-        };
-        let nothing_sent = ServiceSignal::Cancelled(String::new());
+        let nothing_sent = ServiceRestart::Cancelled(String::new());
 
-        let cancelled = AtomicBool::new(true);
-        let sent = signal_current_service(
+        let sent = restart_current_service(
             &ctx,
-            &cancelled,
+            &AtomicBool::new(true),
             || panic!("a cancelled job resolves no unit"),
-            pkexec,
             no_run,
-            no_elevate,
         );
         assert_eq!(sent, nothing_sent);
 
-        // Cancelled while the unit was being resolved.
         let cancelled = AtomicBool::new(false);
-        let sent = signal_current_service(
+        let sent = restart_current_service(
             &ctx,
             &cancelled,
             || {
                 cancelled.store(true, std::sync::atomic::Ordering::Release);
                 unit()
             },
-            pkexec,
             no_run,
-            no_elevate,
         );
         assert_eq!(sent, nothing_sent);
 
-        // systemd picks the main process itself; no PID is ever passed, and
-        // the option spelling is the one systemd 249 knows.
-        let calls = std::cell::RefCell::new(Vec::new());
-        let sent = signal_current_service(
-            &ctx,
-            &AtomicBool::new(false),
-            unit,
-            pkexec,
-            |args| {
-                calls
-                    .borrow_mut()
-                    .push(format!("systemctl {}", args.join(" ")));
-                limited(Some(1), false)
-            },
-            |elevation, args| {
-                calls.borrow_mut().push(format!(
-                    "{} {} {}",
-                    elevation.pkexec,
-                    elevation.systemctl,
-                    args.join(" ")
-                ));
-                limited(Some(0), false)
-            },
-        );
+        let sent = restart_current_service(&ctx, &AtomicBool::new(false), unit, |args| {
+            assert_eq!(args, ["--no-block", "restart", "clamav-freshclam.service"]);
+            limited(Some(0), false)
+        });
         assert_eq!(
             sent,
-            ServiceSignal::Sent(
-                "Update signal sent to the freshclam service (clamav-freshclam.service)".to_owned()
+            ServiceRestart::Sent(
+                "Restart requested for the freshclam service (clamav-freshclam.service)".to_owned()
             )
         );
-        assert_eq!(
-            calls.into_inner(),
-            [
-                "systemctl --no-ask-password kill --kill-who=main --signal=SIGUSR1 clamav-freshclam.service",
-                "/usr/bin/pkexec /usr/bin/systemctl kill --kill-who=main --signal=SIGUSR1 clamav-freshclam.service",
-            ]
-        );
 
-        // Cancelled during the elevated command: it may already run as root,
-        // so the result does not promise that nothing was sent.
-        let cancelled = AtomicBool::new(false);
-        let sent = signal_current_service(&ctx, &cancelled, unit, pkexec, denied, |_, _| {
-            cancelled.store(true, std::sync::atomic::Ordering::Release);
-            limited(None, true)
-        });
-        let ServiceSignal::Cancelled(note) = sent else {
+        let sent =
+            restart_current_service(&ctx, &AtomicBool::new(false), unit, |_| limited(None, true));
+        let ServiceRestart::Cancelled(note) = sent else {
             panic!("expected a cancel, got {sent:?}");
         };
-        assert!(note.contains("may already have been sent"), "{note}");
+        assert!(note.contains("may already have been restarted"), "{note}");
 
-        // Cancelled after the direct attempt failed: no dialog is opened.
-        let cancelled = AtomicBool::new(false);
-        let sent = signal_current_service(
-            &ctx,
-            &cancelled,
-            unit,
-            pkexec,
-            |_| {
-                cancelled.store(true, std::sync::atomic::Ordering::Release);
-                limited(Some(1), false)
-            },
-            no_elevate,
-        );
-        assert_eq!(sent, nothing_sent);
-
-        let sent = signal_current_service(
-            &ctx,
-            &AtomicBool::new(false),
-            unit,
-            pkexec,
-            denied,
-            |_, _| limited(Some(126), false),
-        );
+        let sent = restart_current_service(&ctx, &AtomicBool::new(false), unit, |_| {
+            limited(Some(1), false)
+        });
         assert_eq!(
             sent,
-            ServiceSignal::Failed("Failed to send signal: exit code 126".to_owned())
+            ServiceRestart::Failed("systemctl restart: exit code 1".to_owned())
         );
 
-        let sent = signal_current_service(
-            &ctx,
-            &AtomicBool::new(false),
-            unit,
-            || None,
-            denied,
-            no_elevate,
-        );
+        let sent = restart_current_service(&ctx, &AtomicBool::new(false), || None, no_run);
         assert_eq!(
             sent,
-            ServiceSignal::Failed("Failed to send signal: exit code 1".to_owned())
+            ServiceRestart::Failed("Could not find the running freshclam service".to_owned())
         );
-
-        // Unverified programs: nothing runs as root, the reason is reported.
-        let sent = signal_current_service(
-            &ctx,
-            &AtomicBool::new(false),
-            unit,
-            || Some(Err("untrusted".to_owned())),
-            denied,
-            no_elevate,
-        );
-        assert_eq!(sent, ServiceSignal::Failed("untrusted".to_owned()));
-
-        // Cancelled while the programs were being verified: no dialog.
-        let cancelled = AtomicBool::new(false);
-        let sent = signal_current_service(
-            &ctx,
-            &cancelled,
-            unit,
-            || {
-                cancelled.store(true, std::sync::atomic::Ordering::Release);
-                Some(Ok(trusted))
-            },
-            denied,
-            no_elevate,
-        );
-        assert_eq!(sent, nothing_sent);
-
-        let sent = signal_current_service(
-            &ctx,
-            &AtomicBool::new(false),
-            || None,
-            pkexec,
-            no_run,
-            no_elevate,
-        );
-        assert_eq!(
-            sent,
-            ServiceSignal::Failed("Could not find the running freshclam service".to_owned())
-        );
-    }
-
-    #[test]
-    fn only_verified_absolute_programs_run_as_root() {
-        let root = tempfile::tempdir().unwrap();
-        let ctx = context(root.path());
-        ctx.update_settings(json!({"language": "en"})).unwrap();
-        let untrusted = Some(Err(
-            "Administrator authorization was not requested: pkexec and systemctl must be trusted system programs in /usr/bin or /bin.".to_owned(),
-        ));
-        let resolve = |trusted: &[&str], installed: bool| {
-            resolve_elevation(&ctx, |path| trusted.contains(&path), || installed)
-        };
-
-        assert_eq!(
-            resolve(
-                &["/usr/bin/pkexec", "/usr/bin/systemctl", "/bin/systemctl"],
-                true
-            ),
-            Some(Ok(Elevation {
-                pkexec: "/usr/bin/pkexec",
-                systemctl: "/usr/bin/systemctl",
-            }))
-        );
-        // A /usr/bin/systemctl that fails the check is skipped, not used.
-        assert_eq!(
-            resolve(&["/usr/bin/pkexec", "/bin/systemctl"], true),
-            Some(Ok(Elevation {
-                pkexec: "/usr/bin/pkexec",
-                systemctl: "/bin/systemctl",
-            }))
-        );
-        // No verified systemctl: no fallback to PATH, the call is refused.
-        assert_eq!(resolve(&["/usr/bin/pkexec"], true), untrusted);
-        // pkexec installed elsewhere or failing the check: refused as well.
-        assert_eq!(resolve(&["/usr/bin/systemctl"], true), untrusted);
-        assert_eq!(resolve(&[], true), untrusted);
-        // No pkexec at all: there is nothing to ask for.
-        assert_eq!(resolve(&["/usr/bin/systemctl"], false), None);
     }
 
     #[test]
@@ -3357,7 +3155,7 @@ fi
         let root = tempfile::tempdir().unwrap();
         let ctx = context(root.path());
         ctx.update_settings(json!({"language": "en"})).unwrap();
-        let note = "Cancelled after administrator authorization was requested. The update signal may already have been sent to the freshclam service.";
+        let note = "Cancelled after requesting a restart. The freshclam service may already have been restarted.";
 
         let mut result = UpdateResult::cancelled(String::new(), note.to_owned(), -1);
         result.update_method = UpdateMethod::ServiceSignal;
@@ -3400,7 +3198,7 @@ fi
         let result = await_service_update(
             &ctx,
             "update",
-            "Update signal sent to the freshclam service (clamav-freshclam.service)".to_owned(),
+            "Restart requested for the freshclam service (clamav-freshclam.service)".to_owned(),
             before,
             |_| {
                 probes += 1;
@@ -3440,7 +3238,7 @@ fi
         let result = await_service_update(
             &ctx,
             "update",
-            "Update signal sent".to_owned(),
+            "Service restart requested".to_owned(),
             before,
             |deadline| {
                 assert!(deadline <= Instant::now() + DAILY_PROBE_MAX);
@@ -3476,12 +3274,18 @@ fi
         let current = tempfile::tempdir().unwrap();
         write_daily(current.path(), "daily.cvd", 27_408, 1);
         let unknown = tempfile::tempdir().unwrap();
-        for before in [daily(current.path()), daily(unknown.path())] {
+        let mut future = daily(current.path()).unwrap();
+        future.built = std::time::SystemTime::now() + Duration::from_secs(2 * 86_400);
+        for (before, current) in [
+            (daily(current.path()), true),
+            (daily(unknown.path()), false),
+            (Some(future), false),
+        ] {
             let started = Instant::now();
             let result = await_service_update(
                 &ctx,
                 "update",
-                "Update signal sent".to_owned(),
+                "Service restart requested".to_owned(),
                 before,
                 |_| panic!("a current or unknown database is not polled"),
                 &AtomicBool::new(false),
@@ -3490,6 +3294,12 @@ fi
             assert!(started.elapsed() < Duration::from_secs(1));
             assert_eq!(result.status, UpdateStatus::Success);
             assert!(!result.service_confirmed);
+            assert_eq!(result.service_database_current, current);
+            let value = serde_json::to_value(&result).unwrap();
+            assert_eq!(value["status"], "success");
+            assert_eq!(value["update_method"], "service_signal");
+            assert!(value.get("service_confirmed").is_none());
+            assert_eq!(value.get("service_database_current").is_some(), current);
             let summary = log_summary(&ctx, &result);
             assert_eq!(
                 summary,
@@ -3511,7 +3321,7 @@ fi
         let result = await_service_update(
             &ctx,
             "update",
-            "Update signal sent".to_owned(),
+            "Service restart requested".to_owned(),
             before,
             |_| {
                 cancelled.store(true, std::sync::atomic::Ordering::Release);
@@ -4179,6 +3989,70 @@ case "$2" in --datadir=*) printf staged > "${2#--datadir=}/daily.cvd" ;; esac
             status["detail"],
             "Cannot read the FreshClam configuration file."
         );
+    }
+
+    #[test]
+    fn database_status_checks_default_when_saved_distribution_config_is_unreadable() {
+        use std::fs;
+        use std::os::unix::fs::PermissionsExt;
+
+        // Root can read mode-000 files, unlike the desktop user in this case.
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let ctx = context(root.path());
+        ctx.update_settings(json!({"language": "en"})).unwrap();
+        let configured_database = root.path().join("custom-database");
+        let default_database = root.path().join("var/lib/clamav");
+        fs::create_dir(&configured_database).unwrap();
+        fs::create_dir_all(&default_database).unwrap();
+        fs::write(configured_database.join("daily.cvd"), "configured database").unwrap();
+        let daily = default_database.join("daily.cvd");
+        fs::write(&daily, "default database").unwrap();
+        let distro_config = root.path().join("etc/freshclam.conf");
+        let custom_config = root.path().join("custom/freshclam.conf");
+        for config in [&distro_config, &custom_config] {
+            fs::create_dir_all(config.parent().unwrap()).unwrap();
+            fs::write(
+                config,
+                format!("DatabaseDirectory {}\n", configured_database.display()),
+            )
+            .unwrap();
+            fs::set_permissions(config, fs::Permissions::from_mode(0o000)).unwrap();
+        }
+
+        let distro_config = distro_config.to_str().unwrap();
+        let status = |saved: &str| {
+            // A path saved in the settings that is also a distro candidate.
+            let args = [
+                "-c",
+                super::force_update_script(),
+                "clamui-freshclam",
+                "status",
+                "/bin/false",
+                saved,
+                "",
+                "/usr",
+                default_database.to_str().unwrap(),
+                distro_config,
+            ]
+            .map(str::to_owned);
+            super::freshclam_database_status(&ctx, &args)
+        };
+        let saved_distro = status(distro_config);
+        assert_eq!(saved_distro["available"], true, "{saved_distro}");
+        assert_eq!(saved_distro["path"], daily.to_str().unwrap());
+
+        // Only the built-in default is checked, never a directory from a
+        // custom config that cannot be read.
+        let saved_custom = status(custom_config.to_str().unwrap());
+        assert_eq!(saved_custom["available"], false, "{saved_custom}");
+        assert_eq!(
+            saved_custom["detail"],
+            "Cannot read the FreshClam configuration file."
+        );
+        assert!(saved_custom["path"].is_null(), "{saved_custom}");
     }
 
     #[test]

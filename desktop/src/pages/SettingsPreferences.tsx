@@ -1,10 +1,23 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
-import { copyText, notify, openExternal, openPath, openPaths, request, requestRestart, saveBinary } from "../api";
+import { copyText, notify, openExternal, openPath, openPaths, request, requestRestart, saveBinary, errorMessage } from "../api";
+import {
+  appearance,
+  createCustomCss,
+  customCssSetting,
+  ensureThemesDir,
+  listUserThemes,
+  resetCustomCss,
+  themeSetting,
+  type AppearanceStatus,
+  type StylesheetError,
+  type UserThemes,
+} from "../appearance";
 import { _, activeCatalog, ngettext } from "../i18n";
 import { Icon } from "../Icon";
 import { Modal } from "../Modal";
 import { NumberStepper } from "../NumberStepper";
+import { BUILTIN_THEMES, USER_THEME_PREFIX } from "../themes";
 type Settings = Record<string, unknown>;
 type SaveSetting = (key: string, value: unknown) => Promise<boolean>;
 type Integration = {
@@ -22,6 +35,10 @@ type KeyStatus = {
   masked?: string;
   message?: string;
 };
+type AutostartStatus = { enabled: boolean; method: "desktop-entry" | "portal"; busy?: boolean; warning?: string };
+// Outlives the page: the portal may keep a change open while the user moves
+// to another settings page and back.
+let pendingStartAtLogin: Promise<AutostartStatus> | null = null;
 type DebugInfo = { log_dir: string; total_bytes: number; file_count: number; files: string[]; level: string };
 type Exclusion = { pattern: string; type: "directory" | "file" | "pattern"; enabled: boolean };
 type SystemInfo = {
@@ -61,8 +78,10 @@ const LANGUAGE_FALLBACK = [
   { code: "fr", name: "Français" },
   { code: "hu", name: "Magyar" },
   { code: "it", name: "Italiano" },
+  { code: "ja", name: "日本語" },
   { code: "nb", name: "Norsk bokmål" },
   { code: "pt_BR", name: "Português (Brasil)" },
+  { code: "sv", name: "Svenska" },
   { code: "vi", name: "Tiếng Việt" },
   { code: "zh_CN", name: "简体中文" },
 ];
@@ -147,7 +166,7 @@ export default function SettingsPreferences({
 
   useEffect(() => {
     if (suppliedSettings) return;
-    void request<Settings>("settings.get").then(setOwnedSettings).catch((error: unknown) => notify(_("Unable to load preferences: {error}", { error: String(error) }), "error"));
+    void request<Settings>("settings.get").then(setOwnedSettings).catch((error: unknown) => notify(_("Unable to load preferences: {error}", { error: errorMessage(error) }), "error"));
   }, [suppliedSettings]);
 
   const saveSetting = useCallback<SaveSetting>(async (key, value) => {
@@ -161,7 +180,7 @@ export default function SettingsPreferences({
       return true;
     } catch (error) {
       setOwnedSettings({ ...optimistic, [key]: before });
-      notify(_("Could not save preference: {error}", { error: String(error) }), "error");
+      notify(_("Could not save preference: {error}", { error: errorMessage(error) }), "error");
       return false;
     }
   }, [ownedSettings, suppliedSave]);
@@ -169,6 +188,7 @@ export default function SettingsPreferences({
   if (selectedPage === "exclusions") return <ExclusionsPage settings={settings} saveSetting={saveSetting} />;
   if (selectedPage === "device_scan") return <DeviceScanPage settings={settings} saveSetting={saveSetting} />;
   if (selectedPage === "virustotal") return <VirusTotalPage settings={settings} saveSetting={saveSetting} />;
+  if (selectedPage === "yara") return <YaraPage settings={settings} saveSetting={saveSetting} />;
   if (selectedPage === "debug") return <DebugPage settings={settings} saveSetting={saveSetting} />;
   return <BehaviorPage settings={settings} saveSetting={saveSetting} trayAvailable={trayAvailable} systemTitlebarDefault={systemTitlebarDefault} isFlatpak={isFlatpak} />;
 }
@@ -179,6 +199,8 @@ function BehaviorPage({ settings, saveSetting, trayAvailable, systemTitlebarDefa
   const [integrations, setIntegrations] = useState<Integration[]>([]);
   const [busyManager, setBusyManager] = useState<string | null>(null);
   const [timeoutDraft, setTimeoutDraft] = useState<string | null>(null);
+  const [startAtLogin, setStartAtLogin] = useState<boolean | null>(null);
+  const [startAtLoginBusy, setStartAtLoginBusy] = useState(false);
   const configuredTimeout = valueNumber(settings, "update_inactivity_timeout_minutes", 10);
   const timeoutMinutes = Number.isInteger(configuredTimeout) && configuredTimeout >= 1 && configuredTimeout <= 1440 ? configuredTimeout : 10;
 
@@ -190,12 +212,50 @@ function BehaviorPage({ settings, saveSetting, trayAvailable, systemTitlebarDefa
       .catch(() => undefined);
   }, []);
 
+  useEffect(() => {
+    let current = true;
+    const load = async () => {
+      if (pendingStartAtLogin) {
+        setStartAtLoginBusy(true);
+        await pendingStartAtLogin.catch(() => undefined);
+      }
+      const status = await request<AutostartStatus>("autostart.status");
+      if (!current) return;
+      setStartAtLogin(status.enabled);
+      setStartAtLoginBusy(status.busy === true);
+    };
+    void load().catch(() => {
+      if (!current) return;
+      setStartAtLogin(false);
+      setStartAtLoginBusy(false);
+    });
+    return () => {
+      current = false;
+    };
+  }, []);
+
+  const changeStartAtLogin = async (enabled: boolean) => {
+    setStartAtLoginBusy(true);
+    const change = request<AutostartStatus>("autostart.set", { enabled });
+    pendingStartAtLogin = change;
+    try {
+      const status = await change;
+      setStartAtLogin(status.enabled);
+      if (status.warning) notify(_("Start at login was changed, but the setting could not be saved: {error}", { error: status.warning }), "error");
+    } catch (error) {
+      notify(_("Unable to change start at login: {error}", { error: errorMessage(error) }), "error");
+    } finally {
+      if (pendingStartAtLogin === change) pendingStartAtLogin = null;
+      setStartAtLoginBusy(false);
+    }
+  };
+
   const refreshIntegrations = useCallback(async () => {
     try {
       const result = await request<{ integrations: Integration[] }>("platform.integrations_status");
       setIntegrations(result.integrations);
     } catch (error) {
-      notify(_("Unable to read file manager integrations: {error}", { error: String(error) }), "error");
+      notify(_("Unable to read file manager integrations: {error}", { error: errorMessage(error) }), "error");
     }
   }, []);
 
@@ -218,7 +278,7 @@ function BehaviorPage({ settings, saveSetting, trayAvailable, systemTitlebarDefa
           : _("{name} integration installed", { name: integration.display_name }), "success");
       await refreshIntegrations();
     } catch (error) {
-      notify(_("Integration {action} failed: {error}", { action, error: String(error) }), "error");
+      notify(_("Integration {action} failed: {error}", { action, error: errorMessage(error) }), "error");
     } finally {
       setBusyManager(null);
     }
@@ -235,10 +295,12 @@ function BehaviorPage({ settings, saveSetting, trayAvailable, systemTitlebarDefa
         if (await saveSetting("language", event.target.value)) notify(_("Restart ClamUI to apply the new language"), "info", { label: _("Restart Now"), onClick: requestRestart });
       }}><option value="auto">{_("Automatic (System)")}</option>{languages.map((language) => <option key={language.code} value={language.code}>{language.name}</option>)}</select></Field>
     </Section>
+    <AppearanceSection settings={settings} saveSetting={saveSetting} />
     <Section title={_("Window Behavior")} description={trayAvailable ? _("Configure what happens when closing the main window.") : undefined}>
       <Field label={_("Use System Title Bar")} detail={_("Show the title bar and window buttons of your desktop instead of the buttons in the ClamUI header.")}><input type="checkbox" checked={valueBoolean(settings, "system_titlebar", systemTitlebarDefault)} onChange={async (event) => {
         if (await saveSetting("system_titlebar", event.target.checked)) notify(_("Restart ClamUI to apply the title bar change"), "info", { label: _("Restart Now"), onClick: requestRestart });
       }} /></Field>
+      <Field label={_("Start at Login")} detail={trayAvailable ? _("Start ClamUI in the system tray when you log in.") : _("Start ClamUI when you log in.")}><input type="checkbox" checked={startAtLogin ?? false} disabled={startAtLogin === null || startAtLoginBusy} onChange={(event) => void changeStartAtLogin(event.target.checked)} /></Field>
       {trayAvailable ? <>
       <Field label={_("When closing window")}><select value={valueString(settings, "close_behavior", "ask")} onChange={(event) => void saveSetting("close_behavior", event.target.value)}>{CLOSE_BEHAVIOR.map((value) => <option key={value} value={value}>{_(value === "minimize" ? "Minimize to tray" : value === "quit" ? "Quit completely" : "Always ask")}</option>)}</select></Field>
       <Field label={_("Start in System Tray")} detail={_("Launch in the background and show only the tray icon.")}><input type="checkbox" checked={valueBoolean(settings, "start_minimized", false)} onChange={(event) => void saveSetting("start_minimized", event.target.checked)} /></Field>
@@ -284,6 +346,172 @@ function BehaviorPage({ settings, saveSetting, trayAvailable, systemTitlebarDefa
   </div>;
 }
 
+const NO_APPEARANCE: AppearanceStatus = {
+  theme: "system",
+  appliedTheme: "system",
+  themeError: null,
+  customCssEnabled: false,
+  customCss: null,
+  filesVersion: 0,
+};
+const subscribeNothing = () => () => undefined;
+
+function customCssProblem(error: StylesheetError | null): string | null {
+  switch (error) {
+    case null:
+    case "disabled":
+      return null;
+    case "missing":
+      return _(
+        // Translators: Keep custom.css unchanged; it is a file name.
+        "custom.css does not exist. Reset creates it again.",
+      );
+    case "too_large":
+      return _(
+        // Translators: Keep custom.css unchanged; it is a file name.
+        "custom.css is larger than 256 KB and was not loaded.",
+      );
+    case "not_utf8":
+      return _(
+        // Translators: Keep custom.css unchanged; it is a file name.
+        "custom.css is not UTF-8 text and was not loaded.",
+      );
+    default:
+      return _(
+        // Translators: Keep custom.css unchanged; it is a file name.
+        "custom.css could not be read.",
+      );
+  }
+}
+
+/** Theme choice and custom.css, applied live through appearance.ts. */
+function AppearanceSection({ settings, saveSetting }: { settings: Settings; saveSetting: SaveSetting }) {
+  const controller = appearance();
+  const status = useSyncExternalStore(controller?.subscribe ?? subscribeNothing, controller?.getStatus ?? (() => NO_APPEARANCE));
+  const [userThemes, setUserThemes] = useState<UserThemes | null>(null);
+  const [resetOpen, setResetOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const theme = themeSetting(settings);
+  const customCssEnabled = customCssSetting(settings);
+
+  useEffect(() => {
+    void controller?.apply({ theme, custom_css_enabled: customCssEnabled });
+  }, [controller, theme, customCssEnabled]);
+
+  useEffect(() => {
+    let current = true;
+    void listUserThemes().then((themes) => {
+      if (current) setUserThemes(themes);
+    }).catch(() => undefined);
+    return () => {
+      current = false;
+    };
+  }, [status.filesVersion]);
+
+  const open = async (path: string) => {
+    try {
+      await openPath(path);
+    } catch (error) {
+      notify(_("Could not open {path}: {error}", { path, error: errorMessage(error) }), "error");
+    }
+  };
+  const openThemesFolder = async () => {
+    try {
+      const { dir } = await ensureThemesDir();
+      await open(dir);
+    } catch (error) {
+      notify(_("Could not open {path}: {error}", { path: userThemes?.dir ?? "themes", error: errorMessage(error) }), "error");
+    }
+  };
+  const toggleCustomCss = async (enabled: boolean) => {
+    if (enabled) {
+      setBusy(true);
+      try {
+        await createCustomCss();
+      } catch (error) {
+        notify(_("Could not set up custom CSS: {error}", { error: errorMessage(error) }), "error");
+        return;
+      } finally {
+        setBusy(false);
+      }
+    }
+    await saveSetting("custom_css_enabled", enabled);
+  };
+  const reset = async () => {
+    setBusy(true);
+    try {
+      await resetCustomCss();
+      await controller?.reloadFiles();
+      setResetOpen(false);
+      notify(_(
+        // Translators: Keep custom.css unchanged; it is a file name.
+        "custom.css was reset.",
+      ), "success");
+    } catch (error) {
+      notify(_("Could not set up custom CSS: {error}", { error: errorMessage(error) }), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const disabled = userThemes?.disabled === true || status.customCss?.disabled === true;
+  const themes = userThemes?.themes ?? [];
+  const selectedUserTheme = theme.startsWith(USER_THEME_PREFIX) ? theme.slice(USER_THEME_PREFIX.length) : null;
+  const listedUserThemes = selectedUserTheme && !themes.some((entry) => entry.id === selectedUserTheme)
+    ? [...themes, { id: selectedUserTheme, name: selectedUserTheme }]
+    : themes;
+  const themeProblem = status.theme === theme && status.themeError !== null && status.themeError !== "disabled"
+    ? _("The theme {name} could not be loaded. ClamUI shows the system theme instead.", { name: selectedUserTheme ?? theme })
+    : null;
+  const customCss = status.customCssEnabled ? status.customCss : null;
+  const problem = customCss ? customCssProblem(customCss.error) : null;
+
+  return <Section title={_("Appearance")}>
+    {disabled && <p role="status">{_(
+      // Translators: Keep CLAMUI_NO_CUSTOM_CSS unchanged; it is an environment variable.
+      "CLAMUI_NO_CUSTOM_CSS is set, so custom CSS and your own themes are off.",
+    )}</p>}
+    <Field label={_("Theme")} detail={_("Your own themes are CSS files in the themes folder.")}>
+      <select value={theme} onChange={(event) => void saveSetting("theme", event.target.value)}>
+        <optgroup label={_("Built-in Themes")}>
+          {BUILTIN_THEMES.map((entry) => <option key={entry.id} value={entry.id}>{entry.label()}</option>)}
+        </optgroup>
+        {listedUserThemes.length > 0 && <optgroup label={_("Your Themes")}>
+          {listedUserThemes.map((entry) => <option key={entry.id} value={`${USER_THEME_PREFIX}${entry.id}`}>{entry.name}</option>)}
+        </optgroup>}
+      </select>
+    </Field>
+    {themeProblem && <p className="error" role="alert">{themeProblem}</p>}
+    <div className="button-row">
+      <button type="button" disabled={disabled} onClick={() => void openThemesFolder()}>{_("Open Themes Folder")}</button>
+    </div>
+    <Field label={_("Custom CSS")} detail={_(
+      // Translators: Keep custom.css unchanged; it is a file name.
+      "Load custom.css from the configuration folder after the theme. Saved changes apply right away.",
+    )}>
+      <input type="checkbox" checked={customCssEnabled} disabled={busy || disabled} onChange={(event) => void toggleCustomCss(event.target.checked)} />
+    </Field>
+    {customCssEnabled && !disabled && <>
+      <p>{_("ClamUI cannot keep text readable with custom CSS. If something becomes hard to read, turn this off.")}</p>
+      {customCss?.path && <p><code>{customCss.path}</code></p>}
+      {problem && <p className="error" role="alert">{problem}</p>}
+      <div className="button-row">
+        <button type="button" disabled={!customCss?.path || customCss.error === "missing"} onClick={() => customCss && void open(customCss.path)}>{_("Open File")}</button>
+        <button type="button" disabled={!customCss?.dir} onClick={() => customCss && void open(customCss.dir)}>{_("Open Folder")}</button>
+        <button type="button" onClick={() => void controller?.reloadFiles()}>{_("Reload")}</button>
+        <button type="button" className="destructive" disabled={busy} onClick={() => setResetOpen(true)}>{_("Reset")}</button>
+      </div>
+    </>}
+    {resetOpen && <Modal title={_("Reset Custom CSS")} busy={busy} onClose={() => setResetOpen(false)}>
+      <p>{_(
+        // Translators: Keep custom.css and custom.css.bak unchanged; they are file names.
+        "Replace custom.css with the template? The current file is kept as custom.css.bak.",
+      )}</p>
+      <footer><button type="button" onClick={() => setResetOpen(false)}>{_("Cancel")}</button><button type="button" className="destructive" disabled={busy} onClick={() => void reset()}>{_("Reset")}</button></footer>
+    </Modal>}
+  </Section>;
+}
+
 function ExclusionsPage({ settings, saveSetting }: { settings: Settings; saveSetting: SaveSetting }) {
   const exclusions = useMemo(() => normalizedExclusions(settings.exclusion_patterns), [settings.exclusion_patterns]);
   const [newPattern, setNewPattern] = useState("");
@@ -319,7 +547,7 @@ function ExclusionsPage({ settings, saveSetting }: { settings: Settings; saveSet
       const next = addPickedExclusions(pendingExclusions.current, paths, directory ? "directory" : "file");
       if (next !== pendingExclusions.current) void update(() => next);
     } catch (error) {
-      notify(_("Unable to choose exclusions: {error}", { error: String(error) }), "error");
+      notify(_("Unable to choose exclusions: {error}", { error: errorMessage(error) }), "error");
     } finally {
       pickerPendingRef.current = false;
       setPickerPending(false);
@@ -375,6 +603,88 @@ function DeviceScanPage({ settings, saveSetting }: { settings: Settings; saveSet
   )}><NumberStepper min={0} max={60} step="1" value={valueNumber(settings, "device_auto_scan_delay_seconds", 3)} onChange={(event) => saveNumber("device_auto_scan_delay_seconds", event.target.value, 0, 60)} /></Field><Field label={_("Auto-Quarantine Threats")}><input type="checkbox" checked={valueBoolean(settings, "device_auto_scan_auto_quarantine", false)} onChange={(event) => void saveSetting("device_auto_scan_auto_quarantine", event.target.checked)} /></Field><Field label={_("Notifications")} detail={_("Show desktop notifications for device scan events.")}><input type="checkbox" disabled={!valueBoolean(settings, "notifications_enabled", true)} checked={valueBoolean(settings, "device_auto_scan_notify", true)} onChange={(event) => void saveSetting("device_auto_scan_notify", event.target.checked)} /></Field>{!valueBoolean(settings, "notifications_enabled", true) && <p className="muted">{_("Desktop notifications are globally disabled in Behavior.")}</p>}<Field label={_("Skip on Battery")}><input type="checkbox" checked={valueBoolean(settings, "device_auto_scan_skip_on_battery", true)} onChange={(event) => void saveSetting("device_auto_scan_skip_on_battery", event.target.checked)} /></Field></Section></div>;
 }
 
+type YaraStatus = {
+  available?: boolean;
+  engine_version?: string;
+  installed: boolean;
+  update_due: boolean;
+  state: {
+    release?: string | null;
+    rules_compiled?: number;
+    skipped_total?: number;
+    checked_at?: number | null;
+    digest_verified?: boolean;
+  };
+};
+
+const YARA_TIERS = [
+  { id: "core", label: () => _("Core"), detail: () => _("High-confidence rules with the fewest false positives.") },
+  { id: "extended", label: () => _("Extended"), detail: () => _("More rules, including some with a higher false-positive rate. Check every match before you act on it.") },
+  { id: "full", label: () => _("Full"), detail: () => _("All rules, including noisy ones. Expect false positives on ordinary files and check every match before you act on it.") },
+];
+
+function YaraPage({ settings, saveSetting }: { settings: Settings; saveSetting: SaveSetting }) {
+  const [status, setStatus] = useState<YaraStatus | null>(null);
+  const [busy, setBusy] = useState(false);
+  const enabled = valueBoolean(settings, "yara_enabled", false);
+  const tier = valueString(settings, "yara_tier", "core");
+  const tierInfo = YARA_TIERS.find((entry) => entry.id === tier) ?? YARA_TIERS[0];
+  const refresh = useCallback(async () => {
+    try { setStatus(await request<YaraStatus>("yara.status")); } catch { setStatus(null); }
+  }, []);
+  useEffect(() => { void refresh(); }, [refresh, enabled, tier]);
+
+  const update = async (selectedTier: string, force: boolean) => {
+    setBusy(true);
+    try {
+      await request("yara.update", { tier: selectedTier, force });
+      notify(_("YARA rules are up to date"), "success");
+    } catch (error) {
+      notify(_("Could not update YARA rules: {error}", { error: errorMessage(error) }), "error");
+    } finally {
+      setBusy(false);
+      void refresh();
+    }
+  };
+  const toggle = async (checked: boolean) => {
+    if (await saveSetting("yara_enabled", checked) && checked) await update(tier, false);
+  };
+  const selectTier = async (next: string) => {
+    if (await saveSetting("yara_tier", next) && enabled) await update(next, false);
+  };
+
+  const state = status?.state;
+  const checked = state?.checked_at ? new Date(state.checked_at * 1000).toLocaleString() : null;
+  const statusText = busy
+    ? _("Downloading and compiling rules…")
+    : status?.installed && state?.release
+      ? ngettext("Release {release}, {count} rule", "Release {release}, {count} rules", state.rules_compiled ?? 0, { release: state.release, count: String(state.rules_compiled ?? 0) })
+      : _("Not downloaded");
+
+  const unavailable = status?.available === false;
+
+  return <div className="settings-preferences">
+    <Section title={_("YARA-X")} description={_("Also scan files with community YARA rules from YARA Forge. Matches appear in the threat list as rule matches and are never moved to quarantine automatically.")}>
+      {unavailable && <p className="notice warning">{_("This build of ClamUI does not include the YARA-X engine.")}</p>}
+      <Field label={_("Enable YARA-X Rules")} detail={_("The selected rule package is downloaded when you turn this on.")}><input type="checkbox" checked={enabled} disabled={busy || unavailable} onChange={(event) => void toggle(event.target.checked)} /></Field>
+      <Field label={_("Rule Package")} detail={tierInfo.detail()}><select value={tier} disabled={busy || unavailable} onChange={(event) => void selectTier(event.target.value)}>{YARA_TIERS.map((entry) => <option key={entry.id} value={entry.id}>{entry.label()}</option>)}</select></Field>
+      <p className="muted">{_("Scans you start in ClamUI and device scans use YARA-X. Scheduled scans use ClamAV only.")}</p>
+    </Section>
+    <Section title={_("Rules")} description={_("Rules are checked for updates once a week while ClamUI runs.")}>
+      <Field label={_("Status")} detail={checked ? _("Last checked {date}", { date: checked }) : undefined}><span>{statusText}</span></Field>
+      {state?.skipped_total ? <p>{ngettext("{count} rule could not be compiled and is skipped.", "{count} rules could not be compiled and are skipped.", state.skipped_total, { count: String(state.skipped_total) })}</p> : null}
+      {status?.installed && state?.digest_verified === false ? <p>{_("The release did not publish a checksum, so the download could not be verified.")}</p> : null}
+      <div className="button-row"><button type="button" disabled={busy || unavailable} onClick={() => void update(tier, true)}>{_("Update Rules Now")}</button></div>
+    </Section>
+    <Section title={_("Information")}>
+      <p>{_("Rule packages come from the YARA Forge project, which collects rules from many public repositories. ClamUI downloads them from the YARA Forge releases on GitHub and checks them against the SHA-256 checksum published with each release; they are not part of ClamUI.")}</p>
+      <p>{_("Each rule keeps the license of its source, for example the Detection Rule License (DRL) 1.1, CC BY-SA 4.0, BSD or Apache 2.0. The downloaded package names every source with its license, and every rule names its author. If you share rules or matches, credit the authors as their license requires.")}</p>
+      {status?.engine_version && <p className="muted">{_("Engine: YARA-X {version}", { version: status.engine_version })}</p>}
+      <div className="button-row"><button type="button" onClick={() => void openExternal("https://yarahq.github.io/")}>{_("About YARA Forge")}</button><button type="button" onClick={() => void openExternal("https://github.com/SigmaHQ/Detection-Rule-License")}>{_("Detection Rule License 1.1")}</button></div>
+    </Section>
+  </div>;
+}
+
 function VirusTotalPage({ settings, saveSetting }: { settings: Settings; saveSetting: SaveSetting }) {
   const [status, setStatus] = useState<KeyStatus | null>(null);
   const [key, setKey] = useState("");
@@ -410,7 +720,7 @@ function DebugPage({ settings, saveSetting }: { settings: Settings; saveSetting:
     try {
       setDebug(await request<DebugInfo>("logs.debug_info"));
     } catch (error) {
-      notify(_("Unable to read debug logs: {error}", { error: String(error) }), "error");
+      notify(_("Unable to read debug logs: {error}", { error: errorMessage(error) }), "error");
     }
   }, []);
 
@@ -418,7 +728,7 @@ function DebugPage({ settings, saveSetting }: { settings: Settings; saveSetting:
     void refresh();
     void request<SystemInfo>("platform.system_info")
       .then(setSystem)
-      .catch((error: unknown) => notify(_("Unable to read system information: {error}", { error: String(error) }), "error"));
+      .catch((error: unknown) => notify(_("Unable to read system information: {error}", { error: errorMessage(error) }), "error"));
   }, [refresh]);
 
   const exportLogs = async () => {
@@ -430,7 +740,7 @@ function DebugPage({ settings, saveSetting }: { settings: Settings; saveSetting:
       ]);
       if (saved) notify(_("Logs exported successfully"), "success");
     } catch (error) {
-      notify(_("Unable to export logs: {error}", { error: String(error) }), "error");
+      notify(_("Unable to export logs: {error}", { error: errorMessage(error) }), "error");
     }
   };
 
@@ -445,7 +755,7 @@ function DebugPage({ settings, saveSetting }: { settings: Settings; saveSetting:
       notify(result.message || ngettext("{count} log file cleared", "{count} log files cleared", result.cleared, { count: result.cleared }), "success");
       await refresh();
     } catch (error) {
-      notify(_("Unable to clear logs: {error}", { error: String(error) }), "error");
+      notify(_("Unable to clear logs: {error}", { error: errorMessage(error) }), "error");
     }
   };
 
@@ -467,7 +777,7 @@ function DebugPage({ settings, saveSetting }: { settings: Settings; saveSetting:
       await copyText(lines.join("\n"));
       notify(_("System information copied to clipboard"), "success");
     } catch (error) {
-      notify(_("Unable to copy system information: {error}", { error: String(error) }), "error");
+      notify(_("Unable to copy system information: {error}", { error: errorMessage(error) }), "error");
     }
   };
 

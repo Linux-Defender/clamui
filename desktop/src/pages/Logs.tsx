@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { copyText, notify, onEvent, request, saveText } from "../api";
+import { copyText, notify, onEvent, request, saveText, errorMessage } from "../api";
 import { Icon } from "../Icon";
 import { _, ngettext, scanStatusLabel } from "../i18n";
 import { Modal } from "../Modal";
@@ -20,6 +20,7 @@ type LogEntry = {
 };
 
 type DaemonResult = { content?: string; error?: string; success?: boolean } | string;
+const LIVE_REFRESH_SECONDS = 3;
 type DaemonState = "running" | "stopped" | "not_installed" | "unknown";
 type ComponentsStatus = {
   components: Array<{ id: string; status: "installed" | "missing" | "not_installed" | "running" | "stopped" | "unknown"; detail: string | null }>;
@@ -69,9 +70,6 @@ function asEntries(value: unknown): LogEntry[] {
   });
 }
 
-function readableError(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 function formatDate(value: string): string {
   const parsed = new Date(value);
@@ -181,6 +179,7 @@ export default function Logs({ active }: { active: boolean }) {
   const [daemonDetail, setDaemonDetail] = useState<string | null>(null);
   const [live, setLive] = useState(false);
   const [fullscreen, setFullscreen] = useState<{ title: string; content: string; kind: "detail" | "daemon" } | null>(null);
+  const [liveCountdown, setLiveCountdown] = useState(LIVE_REFRESH_SECONDS);
   const daemonInFlight = useRef(false);
   const detailRequest = useRef(createRequestGeneration());
 
@@ -192,7 +191,7 @@ export default function Logs({ active }: { active: boolean }) {
       setPage(1);
       setShowAll(false);
     } catch (error) {
-      notify(_("Failed to load historical logs: {error}", { error: readableError(error) }), "error");
+      notify(_("Failed to load historical logs: {error}", { error: errorMessage(error) }), "error");
     } finally {
       setLoading(false);
     }
@@ -207,7 +206,7 @@ export default function Logs({ active }: { active: boolean }) {
     }).then((unlisten) => {
       if (listening) dispose = unlisten;
       else unlisten();
-    }).catch((listenError: unknown) => notify(_("Log updates are unavailable: {error}", { error: readableError(listenError) }), "warning"));
+    }).catch((listenError: unknown) => notify(_("Log updates are unavailable: {error}", { error: errorMessage(listenError) }), "warning"));
     return () => {
       listening = false;
       dispose?.();
@@ -241,7 +240,7 @@ export default function Logs({ active }: { active: boolean }) {
       }
     } catch (error) {
       setDaemonState("unknown");
-      setDaemonDetail(readableError(error));
+      setDaemonDetail(errorMessage(error));
       setLive(false);
     }
   }, []);
@@ -273,7 +272,7 @@ export default function Logs({ active }: { active: boolean }) {
       }
     } catch (error) {
       setDaemonContent("");
-      setDaemonError(readableError(error));
+      setDaemonError(errorMessage(error));
       setDaemonReadSucceeded(false);
     } finally {
       daemonInFlight.current = false;
@@ -292,7 +291,16 @@ export default function Logs({ active }: { active: boolean }) {
   useEffect(() => {
     if (!active || tab !== "daemon" || !live || (daemonState !== "running" && daemonState !== "stopped")) return;
     void refreshDaemon();
-    const timer = window.setInterval(() => void refreshDaemon(), 3000);
+    let remaining = LIVE_REFRESH_SECONDS;
+    setLiveCountdown(remaining);
+    const timer = window.setInterval(() => {
+      remaining -= 1;
+      if (remaining <= 0) {
+        remaining = LIVE_REFRESH_SECONDS;
+        void refreshDaemon();
+      }
+      setLiveCountdown(remaining);
+    }, 1000);
     return () => window.clearInterval(timer);
   }, [active, daemonState, live, refreshDaemon, tab]);
 
@@ -308,7 +316,7 @@ export default function Logs({ active }: { active: boolean }) {
       if (!complete) throw new Error(_("The log entry returned by ClamUI was incomplete."));
       setSelected((current) => current?.id === entry.id ? complete : current);
     } catch (error) {
-      if (isCurrent()) notify(_("Failed to load log details: {error}", { error: readableError(error) }), "error");
+      if (isCurrent()) notify(_("Failed to load log details: {error}", { error: errorMessage(error) }), "error");
     }
   };
 
@@ -319,7 +327,7 @@ export default function Logs({ active }: { active: boolean }) {
       const saved = await saveText(content, ids ? `clamui-log-${ids[0]}.${extension}` : `clamui-logs.${extension}`, [{ name: format === "text" ? _("Text") : format.toUpperCase(), extensions: [extension] }]);
       if (saved) notify(ids ? _("Exported selected log.") : _("Exported all logs."), "success");
     } catch (error) {
-      notify(`${_("Failed to export logs")}: ${readableError(error)}`, "error");
+      notify(`${_("Failed to export logs")}: ${errorMessage(error)}`, "error");
     }
   };
 
@@ -329,7 +337,7 @@ export default function Logs({ active }: { active: boolean }) {
       const saved = await saveText(formatDetail(selected, selected.timestamp), `clamui-log-${selected.id}.txt`, [{ name: _("Text"), extensions: ["txt"] }]);
       if (saved) notify(_("Exported selected log."), "success");
     } catch (error) {
-      notify(`${_("Failed to export log")}: ${readableError(error)}`, "error");
+      notify(`${_("Failed to export log")}: ${errorMessage(error)}`, "error");
     }
   };
 
@@ -345,7 +353,7 @@ export default function Logs({ active }: { active: boolean }) {
       await copyText(content);
       notify(_("Log details copied to clipboard"), "success");
     } catch (error) {
-      notify(`${_("Failed to copy log details")}: ${readableError(error)}`, "error");
+      notify(`${_("Failed to copy log details")}: ${errorMessage(error)}`, "error");
     }
   };
 
@@ -359,7 +367,7 @@ export default function Logs({ active }: { active: boolean }) {
       await copyText(fullscreen.content);
       notify(_("Daemon logs copied to clipboard"), "success");
     } catch (error) {
-      notify(`${_("Failed to copy daemon logs")}: ${readableError(error)}`, "error");
+      notify(`${_("Failed to copy daemon logs")}: ${errorMessage(error)}`, "error");
     }
   };
 
@@ -380,7 +388,7 @@ export default function Logs({ active }: { active: boolean }) {
       } else notify(_("Historical logs cleared."), "success");
       await refreshEntries();
     } catch (error) {
-      notify(_("Failed to clear logs: {error}", { error: readableError(error) }), "error");
+      notify(_("Failed to clear logs: {error}", { error: errorMessage(error) }), "error");
     }
   };
 
@@ -435,12 +443,11 @@ export default function Logs({ active }: { active: boolean }) {
           <header className="section-header"><div><h2 className="section-heading" id="daemon-heading">{_("ClamAV Daemon")}</h2><p>{_("Live host daemon log output.")}</p></div><div className="actions">
             <button className="button" type="button" onClick={() => setLive((enabled) => !enabled)} aria-pressed={live} disabled={!daemonLiveAvailable}>{live ? _("Stop Live Updates") : _("Start Live Updates")}</button>
             <button className="button" type="button" onClick={() => void Promise.all([loadDaemonStatus(), refreshDaemon()])} disabled={daemonLoading}><Icon name="refresh" />{_("Refresh")}</button>
-            <button className="button" type="button" onClick={() => void saveText(daemonContent, "clamd-logs.txt", [{ name: _("Text"), extensions: ["txt"] }]).then((saved) => saved && notify(_("Exported daemon logs."), "success")).catch((error: unknown) => notify(`${_("Failed to export daemon logs")}: ${readableError(error)}`, "error"))} disabled={!daemonExportAvailable}>{_("Export Text")}</button>
+            <button className="button" type="button" onClick={() => void saveText(daemonContent, "clamd-logs.txt", [{ name: _("Text"), extensions: ["txt"] }]).then((saved) => saved && notify(_("Exported daemon logs."), "success")).catch((error: unknown) => notify(`${_("Failed to export daemon logs")}: ${errorMessage(error)}`, "error"))} disabled={!daemonExportAvailable}>{_("Export Text")}</button>
             <button className="button" type="button" onClick={() => setFullscreen({ title: _("Daemon Logs"), content: daemonDisplay, kind: "daemon" })} disabled={!daemonContent && !daemonError}><Icon name="expand" />{_("Fullscreen")}</button>
           </div></header>
           <div className="grouped-list">
-            <div className="group-row"><p className={`daemon-status ${daemonState}`}><StatusBadge status={daemonState} label={daemonStatusLabel(daemonState)} /> {daemonDetail ?? _("Checking daemon status…")}</p></div>
-            {live && <p className="notice">{_("Live refresh is active every 3 seconds.")}</p>}
+            <div className="group-row"><p className={`daemon-status ${daemonState}`}><StatusBadge status={daemonState} label={daemonStatusLabel(daemonState)} /> {daemonDetail ?? _("Checking daemon status…")}</p>{live && daemonLiveAvailable && <span className="daemon-countdown" role="timer" aria-live="off">{_("Refresh in {seconds} s", { seconds: liveCountdown })}</span>}</div>
             {daemonContent || daemonError ? <pre className={`log-output ${daemonError ? "error-output" : ""}`}>{daemonDisplay}</pre> : <p className="empty-state">{_("Daemon logs will appear here after a successful read.")}</p>}
           </div>
         </section>

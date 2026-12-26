@@ -1,4 +1,6 @@
-use crate::common::{expand_path, now_iso, path_from_wire, Context};
+use crate::common::{
+    expand_path, local_time_zone, now_iso, path_from_wire, Context, LocalTimeZone,
+};
 use crate::AppResult;
 use base64::prelude::{Engine as _, BASE64_URL_SAFE_NO_PAD};
 use icu_casemap::CaseMapper;
@@ -190,6 +192,7 @@ impl OperationResult {
 
 #[derive(Debug)]
 struct FileMove {
+    directory_id: Option<String>,
     destination: RawPath,
     file_size: u64,
     file_hash: String,
@@ -200,6 +203,7 @@ struct FileMove {
 struct QuarantineManager {
     db_path: PathBuf,
     quarantine_dir: PathBuf,
+    home: PathBuf,
 }
 
 #[derive(Default)]
@@ -219,9 +223,12 @@ impl QuarantineManager {
         let manager = Self {
             db_path: ctx.paths.data_dir.join("quarantine.db"),
             quarantine_dir,
+            home: ctx.paths.home.clone(),
         };
+        // Only quarantining creates the folder. Recreating it here would make
+        // a renamed or unmounted folder look present and empty.
         manager
-            .ensure_quarantine_dir()
+            .harden_existing_quarantine_dir()
             .map_err(|error| error.to_string())?;
         let database_state = ctx.shared_state(QuarantineDatabaseState::default)?;
         manager.initialize_database(&database_state)?;
@@ -230,6 +237,17 @@ impl QuarantineManager {
 
     fn ensure_quarantine_dir(&self) -> io::Result<()> {
         fs::create_dir_all(&self.quarantine_dir)?;
+        self.harden_quarantine_dir()
+    }
+
+    fn harden_existing_quarantine_dir(&self) -> io::Result<()> {
+        match self.harden_quarantine_dir() {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            result => result,
+        }
+    }
+
+    fn harden_quarantine_dir(&self) -> io::Result<()> {
         let dir = open_path(
             &self.quarantine_dir,
             libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW,
@@ -305,6 +323,22 @@ impl QuarantineManager {
                 "ALTER TABLE quarantine ADD COLUMN state TEXT NOT NULL DEFAULT 'active' CHECK (state IN ('active', 'restored', 'deleted'))",
             ).map_err(|error| format!("Unable to migrate quarantine state: {error}"))?;
         }
+        let migration = connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|error| error.to_string())?;
+        for table in ["quarantine", "quarantine_pending"] {
+            let exists: bool = migration.query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name = 'directory_id')",
+                [table],
+                |row| row.get(0),
+            ).map_err(|error| error.to_string())?;
+            if !exists {
+                migration
+                    .execute_batch(&format!("ALTER TABLE {table} ADD COLUMN directory_id TEXT"))
+                    .map_err(|error| error.to_string())?;
+            }
+        }
+        migration.commit().map_err(|error| error.to_string())?;
         self.reconcile_pending(&mut connection)?;
         self.secure_database_files();
         *initialized = true;
@@ -373,7 +407,7 @@ impl QuarantineManager {
                 .transaction()
                 .map_err(|error| error.to_string())?;
             transaction.execute(
-                "INSERT INTO quarantine (original_path, quarantine_path, threat_name, detection_date, file_size, file_hash, original_permissions) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                "INSERT INTO quarantine (original_path, quarantine_path, threat_name, detection_date, file_size, file_hash, original_permissions, directory_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                 params![
                     source_path.as_os_str().as_bytes(),
                     &moved.destination.0,
@@ -382,6 +416,7 @@ impl QuarantineManager {
                     moved.file_size as i64,
                     &moved.file_hash,
                     (moved.original_permissions & 0o777) as i64,
+                    &moved.directory_id,
                 ],
             ).map_err(|error| error.to_string())?;
             let id = transaction.last_insert_rowid();
@@ -491,8 +526,17 @@ impl QuarantineManager {
             }
             Err(error) => return OperationResult::failure(Status::DatabaseError, error),
         };
-        if let Err(error) = self.delete_payload(&entry.quarantine_path.as_path()) {
-            return OperationResult::with_entry(file_status(&error), entry, error.to_string());
+        let payload = entry.quarantine_path.as_path();
+        match self.delete_payload(&payload) {
+            Ok(()) => {}
+            // An explicit delete may drop an entry whose stored file is gone,
+            // but only after identifying the folder that held the payload.
+            Err(error)
+                if error.kind() == io::ErrorKind::NotFound
+                    && self.payload_missing_from_verified_root(id, &payload) => {}
+            Err(error) => {
+                return OperationResult::with_entry(file_status(&error), entry, error.to_string())
+            }
         }
         match self.remove_entry(id) {
             Ok(true) => OperationResult::success(entry),
@@ -739,7 +783,7 @@ impl QuarantineManager {
                 .unchecked_transaction()
                 .map_err(|error| error.to_string())?;
             transaction.execute(
-                "INSERT OR IGNORE INTO quarantine (original_path, quarantine_path, threat_name, detection_date, file_size, file_hash, original_permissions) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                "INSERT OR IGNORE INTO quarantine (original_path, quarantine_path, threat_name, detection_date, file_size, file_hash, original_permissions, directory_id) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, directory_id FROM quarantine_pending WHERE quarantine_path = ?2",
                 params![&original.0, &payload.0, threat, now_iso(), size, hash, permissions],
             ).map_err(|error| error.to_string())?;
             transaction
@@ -756,10 +800,54 @@ impl QuarantineManager {
     fn add_pending(&self, source: &Path, moved: &FileMove, threat_name: &str) -> AppResult<()> {
         let connection = self.connection()?;
         connection.execute(
-            "INSERT INTO quarantine_pending (quarantine_path, original_path, threat_name, file_size, file_hash, original_permissions) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![&moved.destination.0, source.as_os_str().as_bytes(), threat_name, moved.file_size as i64, &moved.file_hash, moved.original_permissions as i64],
+            "INSERT INTO quarantine_pending (quarantine_path, original_path, threat_name, file_size, file_hash, original_permissions, directory_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![&moved.destination.0, source.as_os_str().as_bytes(), threat_name, moved.file_size as i64, &moved.file_hash, moved.original_permissions as i64, &moved.directory_id],
         ).map_err(|error| error.to_string())?;
         Ok(())
+    }
+
+    fn rollback_failed_unlink(
+        &self,
+        source: &Path,
+        expected: &fs::Metadata,
+        moved: &FileMove,
+        destination_parent: &PinnedParent,
+    ) -> io::Result<()> {
+        let mut connection = self.connection().map_err(io::Error::other)?;
+        let transaction = connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(io::Error::other)?;
+        // Keep the recovery copy if the original name or file changed.
+        let Ok(current) = fs::symlink_metadata(source) else {
+            return Ok(());
+        };
+        if (
+            current.dev(),
+            current.ino(),
+            current.ctime(),
+            current.ctime_nsec(),
+        ) != (
+            expected.dev(),
+            expected.ino(),
+            expected.ctime(),
+            expected.ctime_nsec(),
+        ) {
+            return Ok(());
+        }
+        let removed = transaction
+            .execute(
+                "DELETE FROM quarantine_pending WHERE quarantine_path = ?1",
+                params![&moved.destination.0],
+            )
+            .map_err(io::Error::other)?;
+        if removed != 0 {
+            unlink_name(
+                destination_parent.directory.as_raw_fd(),
+                &destination_parent.name,
+            )?;
+            destination_parent.directory.sync_all()?;
+        }
+        transaction.commit().map_err(io::Error::other)
     }
 
     fn move_to_quarantine(&self, source: &Path, threat_name: &str) -> Result<FileMove, io::Error> {
@@ -779,10 +867,9 @@ impl QuarantineManager {
         if available_space(&self.quarantine_dir)? < file_size.saturating_add(SPACE_RESERVE) {
             return Err(io::Error::from_raw_os_error(libc::ENOSPC));
         }
-        let destination = self
-            .quarantine_dir
-            .join(OsString::from_vec(quarantine_name(source)));
+        let destination = self.quarantine_dir.join(quarantine_name());
         let destination_parent = pin_parent(&destination)?;
+        let directory_id = ensure_directory_id(&destination_parent.directory)?;
         let mut destination_file = open_at(
             destination_parent.directory.as_raw_fd(),
             &destination_parent.name,
@@ -806,6 +893,7 @@ impl QuarantineManager {
         drop(destination_file);
         destination_parent.directory.sync_all()?;
         let moved = FileMove {
+            directory_id,
             destination: RawPath::from_path(&destination),
             file_size,
             file_hash: hash,
@@ -819,7 +907,18 @@ impl QuarantineManager {
             return Err(io::Error::other(error));
         }
         ensure_name_identity(&source_parent, &source_metadata)?;
-        unlink_name(source_parent.directory.as_raw_fd(), &source_parent.name)?;
+        if let Err(error) = unlink_name(source_parent.directory.as_raw_fd(), &source_parent.name) {
+            if matches!(
+                error.raw_os_error(),
+                Some(libc::EACCES | libc::EPERM | libc::EROFS)
+            ) {
+                self.rollback_failed_unlink(source, &source_metadata, &moved, &destination_parent)
+                    .map_err(|rollback| {
+                        io::Error::other(format!("{error}; rollback: {rollback}"))
+                    })?;
+            }
+            return Err(error);
+        }
         source_parent.directory.sync_all()?;
         Ok(moved)
     }
@@ -832,8 +931,7 @@ impl QuarantineManager {
         expected_hash: &str,
     ) -> Result<(), io::Error> {
         self.validate_quarantine_path(payload)?;
-        let destination = absolute_without_following(destination);
-        validate_restore_path(&destination)?;
+        let destination = validate_restore_path(destination, &self.home)?;
         let payload_parent = pin_parent(payload)?;
         let mut source = open_at(
             payload_parent.directory.as_raw_fd(),
@@ -921,6 +1019,34 @@ impl QuarantineManager {
         parent.directory.sync_all()
     }
 
+    fn payload_missing_from_verified_root(&self, id: i64, payload: &Path) -> bool {
+        if payload.parent() != Some(self.quarantine_dir.as_path()) {
+            return false;
+        }
+        let expected = self.connection().and_then(|connection| {
+            connection
+                .query_row(
+                    "SELECT directory_id FROM quarantine WHERE id = ?1",
+                    [id],
+                    |row| row.get::<_, Option<String>>(0),
+                )
+                .map_err(|error| error.to_string())
+        });
+        let (Ok(Some(expected)), Ok(parent)) = (expected, pin_parent(payload)) else {
+            return false;
+        };
+        read_directory_id(&parent.directory).is_ok_and(|actual| actual == expected)
+            && matches!(
+                open_at(
+                    parent.directory.as_raw_fd(),
+                    &parent.name,
+                    libc::O_PATH | libc::O_NOFOLLOW,
+                    0,
+                ),
+                Err(error) if error.kind() == io::ErrorKind::NotFound
+            )
+    }
+
     fn validate_quarantine_path(&self, payload: &Path) -> Result<(), io::Error> {
         let root = self.quarantine_dir.canonicalize()?;
         let candidate = payload.canonicalize()?;
@@ -934,35 +1060,53 @@ impl QuarantineManager {
         }
     }
 
-    fn cleanup_old(&self, days: i64) -> AppResult<u64> {
-        let seconds = u64::try_from(days)
-            .ok()
-            .and_then(|days| days.checked_mul(86_400))
-            .ok_or("quarantine.cleanup days are out of range")?;
-        let cutoff = unix_timestamp().saturating_sub(seconds);
+    /// Entries detected before `cutoff`. The Rust backend stores UTC with a
+    /// `Z`; the Python backend stored the local clock without an offset, so
+    /// those are read in the local time zone. A clock reading that zone maps
+    /// to a fold or gap cannot be placed, and such entries are never treated
+    /// as old.
+    fn old_entries(&self, cutoff: u64, zone: &LocalTimeZone) -> AppResult<OldEntries> {
         let connection = self.connection()?;
-        let mut statement = connection.prepare(
-            "SELECT id, original_path, quarantine_path, threat_name, detection_date, file_size, file_hash, original_permissions FROM quarantine WHERE replace(detection_date, 'T', ' ') < datetime(?1, 'unixepoch') ORDER BY detection_date ASC",
-        ).map_err(|error| error.to_string())?;
-        let rows = statement
-            .query_map([cutoff as i64], entry_from_row)
+        let mut statement = connection
+            .prepare(
+                "SELECT id, detection_date FROM quarantine ORDER BY detection_date ASC, id ASC",
+            )
             .map_err(|error| error.to_string())?;
-        let entries = rows
+        let rows = statement
+            .query_map([], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            })
+            .map_err(|error| error.to_string())?
             .collect::<Result<Vec<_>, _>>()
             .map_err(|error| error.to_string())?;
-        drop(statement);
-        drop(connection);
-        let mut removed = 0;
-        for entry in entries {
-            if self
-                .delete_payload(&entry.quarantine_path.as_path())
-                .is_ok()
-                && self.remove_entry(entry.id)?
-            {
-                removed += 1;
+        Ok(classify_old_entries(rows, cutoff, zone))
+    }
+
+    /// Deletes the given entries that are still older than `cutoff`, so a
+    /// cleanup never reaches entries the user did not see in the preview.
+    fn cleanup_old(&self, ids: &[i64], cutoff: u64) -> AppResult<CleanupReport> {
+        let old = self.old_entries(cutoff, &local_time_zone())?;
+        let mut report = CleanupReport::default();
+        for &id in ids.iter().filter(|id| old.ids.contains(id)) {
+            // A database error fails this entry only, so the report still
+            // counts the payloads that earlier entries removed.
+            let deleted = match self.get_entry(id) {
+                // Restored or deleted since the preview: nothing to remove.
+                Ok(None) => continue,
+                Ok(Some(entry)) => {
+                    self.delete_payload(&entry.quarantine_path.as_path())
+                        .is_ok()
+                        && matches!(self.remove_entry(id), Ok(true))
+                }
+                Err(_) => false,
+            };
+            if deleted {
+                report.removed += 1;
+            } else {
+                report.failed.push(id);
             }
         }
-        Ok(removed)
+        Ok(report)
     }
 
     fn maybe_cleanup_orphans(&self) {
@@ -1027,14 +1171,74 @@ pub fn dispatch(ctx: &Context, action: &str, args: Value) -> AppResult<Value> {
             Ok(json!({"entry_count": entry_count, "total_size": total_size}))
         }
         "cleanup" => {
-            let days = args.get("days").and_then(Value::as_i64).unwrap_or(30);
-            if days < 0 {
-                return Err("quarantine.cleanup days must be non-negative".into());
-            }
-            Ok(json!({"removed": manager.cleanup_old(days)?}))
+            let ids = cleanup_ids(&args)?;
+            let report = manager.cleanup_old(&ids, cleanup_cutoff(&args)?)?;
+            Ok(json!({"removed": report.removed, "failed": report.failed}))
+        }
+        "count_old" => {
+            let old = manager.old_entries(cleanup_cutoff(&args)?, &local_time_zone())?;
+            Ok(json!({"count": old.ids.len(), "ids": old.ids, "unplaced": old.unplaced}))
         }
         _ => Err(format!("Unknown quarantine action: {action}")),
     }
+}
+
+#[derive(Debug, Default, PartialEq)]
+struct OldEntries {
+    ids: Vec<i64>,
+    /// Entries whose detection time cannot be placed on the timeline.
+    unplaced: u64,
+}
+
+#[derive(Default)]
+struct CleanupReport {
+    removed: u64,
+    failed: Vec<i64>,
+}
+
+fn classify_old_entries(
+    rows: impl IntoIterator<Item = (i64, String)>,
+    cutoff: u64,
+    zone: &LocalTimeZone,
+) -> OldEntries {
+    let cutoff = i64::try_from(cutoff).unwrap_or(i64::MAX);
+    let mut old = OldEntries::default();
+    for (id, detection_date) in rows {
+        // A time that never happened, also the first second of a gap that
+        // the log parser accepts, never decides a deletion.
+        if crate::logs::is_skipped_local_time(&detection_date, zone) {
+            old.unplaced += 1;
+            continue;
+        }
+        match crate::logs::parse_time(&detection_date, zone) {
+            Some(detected) if detected.timestamp().as_second() < cutoff => old.ids.push(id),
+            Some(_) => {}
+            None => old.unplaced += 1,
+        }
+    }
+    old
+}
+
+/// `ids` binds a cleanup to the entries a preview listed. There is no
+/// unbound bulk delete: a request without them is refused.
+fn cleanup_ids(args: &Value) -> AppResult<Vec<i64>> {
+    args.get("ids")
+        .and_then(Value::as_array)
+        .and_then(|ids| ids.iter().map(Value::as_i64).collect::<Option<Vec<_>>>())
+        .ok_or_else(|| "quarantine.cleanup requires ids, a list of entry ids".into())
+}
+
+/// Entries detected more than `days` (default 30) before now are old.
+fn cleanup_cutoff(args: &Value) -> AppResult<u64> {
+    let days = args.get("days").and_then(Value::as_i64).unwrap_or(30);
+    if days < 0 {
+        return Err("quarantine.cleanup days must be non-negative".into());
+    }
+    let seconds = u64::try_from(days)
+        .ok()
+        .and_then(|days| days.checked_mul(86_400))
+        .ok_or("quarantine.cleanup days are out of range")?;
+    Ok(unix_timestamp().saturating_sub(seconds))
 }
 
 fn required_string<'a>(args: &'a Value, key: &str) -> AppResult<&'a str> {
@@ -1354,7 +1558,134 @@ fn copy_hash(file: &mut File) -> io::Result<String> {
     Ok(hex::encode(hash.finalize()))
 }
 
-fn quarantine_name(source: &Path) -> Vec<u8> {
+const DIRECTORY_ID_FILE: &CStr = c".clamui-directory-id";
+
+fn read_directory_id(directory: &File) -> io::Result<String> {
+    let file = open_at(
+        directory.as_raw_fd(),
+        DIRECTORY_ID_FILE,
+        libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK,
+        0,
+    )?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::other("Invalid quarantine directory marker"));
+    }
+    let mut id = String::new();
+    file.take(37).read_to_string(&mut id)?;
+    uuid::Uuid::try_parse(&id)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    Ok(id)
+}
+
+/// Holds an exclusive `flock` on a quarantine directory until dropped.
+struct DirectoryLock<'a>(&'a File);
+
+impl<'a> DirectoryLock<'a> {
+    fn acquire(directory: &'a File) -> io::Result<Self> {
+        loop {
+            if unsafe { libc::flock(directory.as_raw_fd(), libc::LOCK_EX) } == 0 {
+                return Ok(Self(directory));
+            }
+            let error = io::Error::last_os_error();
+            if error.kind() != io::ErrorKind::Interrupted {
+                return Err(error);
+            }
+        }
+    }
+}
+
+impl Drop for DirectoryLock<'_> {
+    fn drop(&mut self) {
+        unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) };
+    }
+}
+
+/// Errors that mean a volume cannot provide what the marker needs. Entries
+/// stored there keep an unknown directory identity.
+fn unsupported_by_volume(error: &io::Error) -> bool {
+    matches!(
+        error.raw_os_error(),
+        Some(libc::EOPNOTSUPP | libc::ENOSYS | libc::EPERM | libc::EINVAL | libc::ENOLCK)
+    )
+}
+
+fn ensure_directory_id(directory: &File) -> io::Result<Option<String>> {
+    let marker_id = match read_directory_id(directory) {
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::InvalidData
+            ) =>
+        {
+            // Creation and repair run under a lock and look again, so two
+            // processes never publish different identities for one folder.
+            let _lock = match DirectoryLock::acquire(directory) {
+                Ok(lock) => lock,
+                Err(error) if unsupported_by_volume(&error) => return Ok(None),
+                Err(error) => return Err(error),
+            };
+            match read_directory_id(directory) {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    publish_directory_id(directory)
+                }
+                Err(error) if error.kind() == io::ErrorKind::InvalidData => {
+                    // A marker that is not a UUID identifies nothing. Keep its
+                    // content under another name and start a new identity.
+                    // Entries stored under the old identity keep their records.
+                    set_aside_invalid_marker(directory)
+                        .and_then(|()| publish_directory_id(directory))
+                }
+                result => result.map(Some),
+            }
+        }
+        result => result.map(Some),
+    };
+    match marker_id {
+        Ok(Some(id)) => {
+            directory.sync_all()?;
+            Ok(Some(id))
+        }
+        Ok(None) => Ok(None),
+        Err(error) if unsupported_by_volume(&error) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn publish_directory_id(directory: &File) -> io::Result<Option<String>> {
+    let pinned = PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd()));
+    let mut marker = tempfile::NamedTempFile::new_in(&pinned)?;
+    marker.write_all(uuid::Uuid::new_v4().hyphenated().to_string().as_bytes())?;
+    marker.as_file().sync_all()?;
+    match marker.persist_noclobber(pinned.join(OsStr::from_bytes(DIRECTORY_ID_FILE.to_bytes()))) {
+        Ok(_) => {}
+        Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(error) => return Err(error.error),
+    }
+    read_directory_id(directory).map(Some)
+}
+
+fn set_aside_invalid_marker(directory: &File) -> io::Result<()> {
+    let aside = CString::new(format!(
+        ".clamui-directory-id.invalid-{}",
+        uuid::Uuid::new_v4().simple()
+    ))
+    .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "path contains a NUL byte"))?;
+    let renamed = unsafe {
+        libc::renameat2(
+            directory.as_raw_fd(),
+            DIRECTORY_ID_FILE.as_ptr(),
+            directory.as_raw_fd(),
+            aside.as_ptr(),
+            libc::RENAME_NOREPLACE,
+        )
+    };
+    if renamed != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+fn quarantine_name() -> String {
     let mut random = [0_u8; 8];
     if File::open("/dev/urandom")
         .and_then(|mut file| file.read_exact(&mut random))
@@ -1362,15 +1693,7 @@ fn quarantine_name(source: &Path) -> Vec<u8> {
     {
         random = unix_timestamp().to_le_bytes();
     }
-    let mut result = hex::encode(random).into_bytes();
-    result.push(b'_');
-    result.extend_from_slice(
-        source
-            .file_name()
-            .unwrap_or_else(|| OsStr::new("payload"))
-            .as_bytes(),
-    );
-    result
+    format!("{}.payload", hex::encode(random))
 }
 
 fn available_space(path: &Path) -> io::Result<u64> {
@@ -1412,7 +1735,65 @@ fn lexical_normalize(path: &Path) -> PathBuf {
     normalized
 }
 
-fn validate_restore_path(path: &Path) -> io::Result<()> {
+const PROTECTED_RESTORE_ROOTS: [&str; 11] = [
+    "/etc", "/var", "/usr", "/bin", "/sbin", "/lib", "/lib64", "/boot", "/root", "/sys", "/proc",
+];
+
+fn is_protected_restore_path(path: &Path) -> bool {
+    PROTECTED_RESTORE_ROOTS
+        .iter()
+        .any(|root| path.starts_with(root))
+}
+
+/// Fedora Atomic and similar systems keep home directories below `/var/home`,
+/// which must stay restorable even though `/var` itself is protected. Returns
+/// the destination rebased onto the canonical home directory when it lies
+/// inside it. Only the canonical home and the system `/home/<name>` spelling
+/// are accepted, so neither a replaced parent directory elsewhere nor a
+/// re-pointed `HOME` symlink can redirect a restore into a home. The remainder
+/// is still opened component by component without following symlinks.
+fn home_restore_destination(path: &Path, home: &Path) -> Option<PathBuf> {
+    let canonical = trusted_home_below_var(home)?;
+    home_aliases(&canonical, Path::new("/home"))
+        .iter()
+        .filter_map(|alias| path.strip_prefix(alias).ok())
+        .find(|rest| !rest.as_os_str().is_empty())
+        .map(|rest| canonical.join(rest))
+}
+
+/// The canonical home and `<system_home_root>/<name>` when that root resolves
+/// to the directory holding the home (`/home` linking to `/var/home` on Fedora
+/// Atomic).
+fn home_aliases(canonical: &Path, system_home_root: &Path) -> Vec<PathBuf> {
+    let mut aliases = vec![canonical.to_path_buf()];
+    if let (Some(parent), Some(name)) = (canonical.parent(), canonical.file_name()) {
+        if system_home_root.canonicalize().ok().as_deref() == Some(parent) {
+            let alias = system_home_root.join(name);
+            if !aliases.contains(&alias) {
+                aliases.push(alias);
+            }
+        }
+    }
+    aliases
+}
+
+/// The exception only covers a non-root user's own home directory, so a
+/// redirected `HOME` cannot unlock other protected locations.
+fn trusted_home_below_var(home: &Path) -> Option<PathBuf> {
+    let euid = unsafe { libc::geteuid() };
+    if euid == 0 {
+        return None;
+    }
+    let home = home.canonicalize().ok()?;
+    let var = Path::new("/var");
+    if home == var || !home.starts_with(var) {
+        return None;
+    }
+    let metadata = fs::metadata(&home).ok()?;
+    (metadata.is_dir() && metadata.uid() == euid).then_some(home)
+}
+
+fn validate_restore_path(path: &Path, home: &Path) -> io::Result<PathBuf> {
     let bytes = path.as_os_str().as_bytes();
     if bytes.is_empty() || bytes.iter().any(|byte| matches!(byte, b'\n' | b'\r' | 0)) {
         return Err(io::Error::new(
@@ -1421,11 +1802,10 @@ fn validate_restore_path(path: &Path) -> io::Result<()> {
         ));
     }
     let absolute = absolute_without_following(path);
-    let protected = [
-        "/etc", "/var", "/usr", "/bin", "/sbin", "/lib", "/lib64", "/boot", "/root", "/sys",
-        "/proc",
-    ];
-    if protected.iter().any(|root| absolute.starts_with(root)) {
+    if let Some(resolved) = home_restore_destination(&absolute, home) {
+        return Ok(resolved);
+    }
+    if is_protected_restore_path(&absolute) {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             "Restore to protected system directory not allowed",
@@ -1438,7 +1818,7 @@ fn validate_restore_path(path: &Path) -> io::Result<()> {
             if let Ok(metadata) = fs::symlink_metadata(&current) {
                 if metadata.file_type().is_symlink() {
                     let target = current.canonicalize()?;
-                    if protected.iter().any(|root| target.starts_with(root)) {
+                    if is_protected_restore_path(&target) {
                         return Err(io::Error::new(
                             io::ErrorKind::PermissionDenied,
                             "Restore path contains symlink to protected directory",
@@ -1448,7 +1828,7 @@ fn validate_restore_path(path: &Path) -> io::Result<()> {
             }
         }
     }
-    Ok(())
+    Ok(absolute)
 }
 
 fn sidecar_path(db_path: &Path, suffix: &[u8]) -> PathBuf {
@@ -1546,6 +1926,24 @@ mod tests {
     use std::os::unix::fs::symlink;
 
     #[test]
+    fn home_aliases_cover_a_system_home_root_symlink() {
+        // Mirrors /home -> /var/home on Fedora Atomic.
+        let root = tempfile::tempdir().unwrap();
+        let real_parent = root.path().join("var/home");
+        fs::create_dir_all(real_parent.join("user")).unwrap();
+        let system_root = root.path().join("home");
+        symlink(&real_parent, &system_root).unwrap();
+        let canonical = real_parent.join("user").canonicalize().unwrap();
+
+        let aliases = home_aliases(&canonical, &system_root);
+        assert_eq!(aliases, vec![canonical.clone(), system_root.join("user")]);
+
+        let unrelated = root.path().join("elsewhere");
+        fs::create_dir_all(&unrelated).unwrap();
+        assert_eq!(home_aliases(&canonical, &unrelated), vec![canonical]);
+    }
+
+    #[test]
     fn regression_restore_falls_back_to_no_replace_link() {
         for unsupported in [libc::EINVAL, libc::ENOSYS] {
             let root = tempfile::tempdir().unwrap();
@@ -1603,5 +2001,85 @@ mod tests {
         unlink_name(parent.directory.as_raw_fd(), &parent.name).unwrap();
         assert!(!moved_ancestor.join("quarantine/payload").exists());
         assert_eq!(fs::read(victim).unwrap(), b"must not be deleted");
+    }
+
+    #[test]
+    fn legacy_detection_dates_are_read_in_their_local_zone() {
+        // 2026-01-15 12:00 UTC. A legacy entry written 30 minutes later on the
+        // local clock is younger than the cutoff, 30 minutes earlier is older.
+        let cutoff = 1_768_478_400;
+        let rows = |young: &str, old: &str| {
+            vec![
+                (1, young.to_owned()),
+                (2, old.to_owned()),
+                (3, "2026-01-15T11:59:59Z".to_owned()),
+                (4, "2026-01-15T12:00:00.000Z".to_owned()),
+            ]
+        };
+        let new_york = crate::common::resolve_time_zone("America/New_York").unwrap();
+        assert_eq!(
+            classify_old_entries(
+                rows("2026-01-15T07:30:00.000000", "2026-01-15T06:30:00.000000"),
+                cutoff,
+                &new_york
+            ),
+            OldEntries {
+                ids: vec![2, 3],
+                unplaced: 0
+            }
+        );
+        let berlin = crate::common::resolve_time_zone("Europe/Berlin").unwrap();
+        assert_eq!(
+            classify_old_entries(
+                rows("2026-01-15T13:30:00.000000", "2026-01-15T12:30:00.000000"),
+                cutoff,
+                &berlin
+            ),
+            OldEntries {
+                ids: vec![2, 3],
+                unplaced: 0
+            }
+        );
+    }
+
+    #[test]
+    fn legacy_detection_dates_in_a_fold_or_gap_are_never_old() {
+        let berlin = crate::common::resolve_time_zone("Europe/Berlin").unwrap();
+        let rows = vec![
+            // The clock read 02:30 twice when summer time ended.
+            (1, "2025-10-26T02:30:00".to_owned()),
+            // 02:30 never happened when summer time began.
+            (2, "2025-03-30T02:30:00".to_owned()),
+            (3, "not a date".to_owned()),
+            (4, "2025-01-01T00:00:00".to_owned()),
+        ];
+        assert_eq!(
+            classify_old_entries(rows, 1_800_000_000, &berlin),
+            OldEntries {
+                ids: vec![4],
+                unplaced: 3
+            }
+        );
+    }
+
+    #[test]
+    fn legacy_detection_dates_at_the_start_of_a_gap_are_never_old() {
+        // The log parser accepts the first second of a gap on purpose; a
+        // deletion must not rest on a time that never happened.
+        let berlin = crate::common::resolve_time_zone("Europe/Berlin").unwrap();
+        let rows = vec![
+            (1, "2025-03-30T02:00:00".to_owned()),
+            (2, "2025-03-30T02:00:00.500000".to_owned()),
+            (3, "2025-03-30T02:59:59".to_owned()),
+            (4, "2025-03-30T01:59:59".to_owned()),
+            (5, "2025-03-30T03:00:00".to_owned()),
+        ];
+        assert_eq!(
+            classify_old_entries(rows, 1_800_000_000, &berlin),
+            OldEntries {
+                ids: vec![4, 5],
+                unplaced: 3
+            }
+        );
     }
 }

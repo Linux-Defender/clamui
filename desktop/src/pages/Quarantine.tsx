@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { notify, onEvent, request } from "../api";
+import { notify, onEvent, request, errorMessage } from "../api";
 import { Icon } from "../Icon";
 import { _, ngettext } from "../i18n";
 import { Modal } from "../Modal";
+import { refreshesQuarantine } from "../quarantineThreats";
 import { useActivityRefresh } from "./useActivityRefresh";
 type QuarantineEntry = {
   id: number;
@@ -26,6 +27,7 @@ type QuarantineList = {
 type QuarantineResult = { status: string; errorMessage?: string };
 
 const PAGE_SIZE = 20;
+const CLEANUP_DAYS = 30;
 
 function fieldValue(object: object, snake: string, camel: string): unknown {
   if (Object.prototype.hasOwnProperty.call(object, snake)) return Reflect.get(object, snake);
@@ -72,9 +74,6 @@ function parseResult(value: unknown): QuarantineResult | null {
   return { status, ...(typeof errorMessage === "string" ? { errorMessage } : {}) };
 }
 
-function readableError(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -96,10 +95,15 @@ export default function Quarantine({ active }: { active: boolean }) {
   const [loading, setLoading] = useState(true);
   const [banner, setBanner] = useState<{ message: string; type: "success" | "warning" | "error" } | null>(null);
   const [confirmation, setConfirmation] = useState<{ action: "restore" | "delete"; entry: QuarantineEntry } | null>(null);
+  const [oldItems, setOldItems] = useState<{ ids: number[]; unplaced: number } | null>(null);
   const activeRef = useRef(active);
+  // Counts how often the page was left, so a reply that arrives after the
+  // user moved on does not open a dialog over another page.
+  const visit = useRef(0);
   const queryRef = useRef({ search: "", locale: Intl.DateTimeFormat().resolvedOptions().locale });
   const responseGeneration = useRef(0);
   const lastRefresh = useRef(0);
+  if (activeRef.current && !active) visit.current += 1;
   activeRef.current = active;
 
   const invalidateView = useCallback(() => {
@@ -131,7 +135,7 @@ export default function Quarantine({ active }: { active: boolean }) {
       lastRefresh.current = Date.now();
     } catch (error) {
       if (generation !== responseGeneration.current) return;
-      const message = readableError(error);
+      const message = errorMessage(error);
       const failure = _("Failed to load quarantine: {error}", { error: message });
       setBanner({ message: failure, type: "error" });
       notify(failure, "error");
@@ -168,7 +172,7 @@ export default function Quarantine({ active }: { active: boolean }) {
         setCursorHistory(parsed.cursor === null ? [] : [...historyBeforePage, parsed.cursor]);
       } catch (error) {
         if (generation !== responseGeneration.current) return;
-        const message = readableError(error);
+        const message = errorMessage(error);
         const failure = _("Failed to load quarantine: {error}", { error: message });
         setBanner({ message: failure, type: "error" });
         notify(failure, "error");
@@ -194,11 +198,11 @@ export default function Quarantine({ active }: { active: boolean }) {
     let listening = true;
     let dispose: (() => void) | undefined;
     void onEvent((event) => {
-      if (event.event === "scan-complete") void refreshEntries(false, false);
+      if (refreshesQuarantine(event)) void refreshEntries(false, false);
     }).then((unlisten) => {
       if (listening) dispose = unlisten;
       else unlisten();
-    }).catch((listenError: unknown) => notify(_("Quarantine updates are unavailable: {error}", { error: readableError(listenError) }), "warning"));
+    }).catch((listenError: unknown) => notify(_("Quarantine updates are unavailable: {error}", { error: errorMessage(listenError) }), "warning"));
     return () => {
       listening = false;
       dispose?.();
@@ -217,28 +221,63 @@ export default function Quarantine({ active }: { active: boolean }) {
     return () => window.clearTimeout(timer);
   }, [invalidateView, requestEntriesRefresh, search]);
 
-  const cleanupOld = async () => {
+  const reportCleanupFailure = (error: unknown) => {
+    const message = errorMessage(error);
+    setBanner({ message: _("Failed to clear old items: {error}", { error: message }), type: "error" });
+    notify(_("Failed to clear old quarantine items: {error}", { error: message }), "error");
+  };
+
+  const askCleanupOld = async () => {
+    const asked = visit.current;
     try {
-      const result = await request<unknown>("quarantine.cleanup", { days: 30 });
-      if (!result || typeof result !== "object" || typeof fieldValue(result, "removed", "removed") !== "number") throw new Error(_("ClamUI returned an invalid cleanup result."));
-      const removed = fieldValue(result, "removed", "removed");
-      if (typeof removed !== "number") return;
-      setBanner({
-        message: removed > 0
-          ? ngettext(
-              "Removed {count} old quarantine entry.",
-              "Removed {count} old quarantine entries.",
-              removed,
-              { count: removed },
-            )
-          : _("No old entries found to remove."),
-        type: removed > 0 ? "success" : "warning",
-      });
+      const result = await request<unknown>("quarantine.count_old", { days: CLEANUP_DAYS });
+      if (asked !== visit.current || !activeRef.current) return;
+      const ids = result && typeof result === "object" ? fieldValue(result, "ids", "ids") : undefined;
+      const unplaced = result && typeof result === "object" ? fieldValue(result, "unplaced", "unplaced") : undefined;
+      if (!Array.isArray(ids) || !ids.every((id) => typeof id === "number") || typeof unplaced !== "number") throw new Error(_("ClamUI returned an invalid cleanup result."));
+      // The cleanup deletes exactly these entries, the ones the dialog counted.
+      if (ids.length > 0) setOldItems({ ids, unplaced });
+      else setBanner({ message: _("No quarantined files are older than 30 days."), type: "warning" });
+    } catch (error) {
+      if (asked !== visit.current || !activeRef.current) return;
+      reportCleanupFailure(error);
+    }
+  };
+
+  const cleanupOld = async (ids: number[]) => {
+    setOldItems(null);
+    try {
+      const result = await request<unknown>("quarantine.cleanup", { ids, days: CLEANUP_DAYS });
+      const removed = result && typeof result === "object" ? fieldValue(result, "removed", "removed") : undefined;
+      const failed = result && typeof result === "object" ? fieldValue(result, "failed", "failed") : undefined;
+      if (typeof removed !== "number" || !Array.isArray(failed)) throw new Error(_("ClamUI returned an invalid cleanup result."));
+      if (failed.length > 0) {
+        setBanner({
+          message: ngettext(
+            // Translators: {count} is the number of old quarantined files that could not be deleted.
+            "{count} old quarantine entry could not be deleted. It is still listed.",
+            "{count} old quarantine entries could not be deleted. They are still listed.",
+            failed.length,
+            { count: failed.length },
+          ),
+          type: "error",
+        });
+      } else {
+        setBanner({
+          message: removed > 0
+            ? ngettext(
+                "Removed {count} old quarantine entry.",
+                "Removed {count} old quarantine entries.",
+                removed,
+                { count: removed },
+              )
+            : _("No old entries found to remove."),
+          type: removed > 0 ? "success" : "warning",
+        });
+      }
       if (removed > 0) await refreshEntries();
     } catch (error) {
-      const message = readableError(error);
-      setBanner({ message: _("Failed to clear old items: {error}", { error: message }), type: "error" });
-      notify(_("Failed to clear old quarantine items: {error}", { error: message }), "error");
+      reportCleanupFailure(error);
     }
   };
 
@@ -262,7 +301,7 @@ export default function Quarantine({ active }: { active: boolean }) {
       }
       setBanner({ message: result.errorMessage ?? (action === "restore" ? _("Failed to restore quarantined file ({status}).", { status: result.status }) : _("Failed to delete quarantined file ({status}).", { status: result.status })), type: "error" });
     } catch (error) {
-      const message = readableError(error);
+      const message = errorMessage(error);
       const failure = action === "restore"
         ? _("Failed to restore quarantined file: {error}", { error: message })
         : _("Failed to delete quarantined file: {error}", { error: message });
@@ -274,8 +313,8 @@ export default function Quarantine({ active }: { active: boolean }) {
 
   return <main className="page quarantine-page">
     <header className="page-header">
+      {/* The window header already shows the page title. */}
       <div>
-        <h1>{_("Quarantine")}</h1>
         <p>{_("Secure storage for isolated threats.")}</p>
       </div>
     </header>
@@ -294,13 +333,13 @@ export default function Quarantine({ active }: { active: boolean }) {
         <div><h2 id="files-heading">{_("Quarantined Files")}</h2><p>{_("Detected threats isolated from your system.")}</p></div>
         <div className="actions">
           <button className="button" type="button" onClick={() => void refreshEntries(true)} disabled={loading}><Icon name="refresh" />{_("Refresh")}</button>
-          <button className="button" type="button" onClick={() => void cleanupOld()} disabled={!data?.entryCount}>{_("Clear Old Items")}</button>
+          <button className="button" type="button" onClick={() => void askCleanupOld()} disabled={!data?.entryCount}>{_("Delete Items Older Than 30 Days")}</button>
         </div>
       </header>
-      <label className="search-field">{_("Search by threat name or path")}<input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder={_("Search by threat name or path…")} /></label>
+      <label className="search-field">{_("Search by threat name or path")}<input type="search" value={search} onChange={(event) => setSearch(event.target.value)} /></label>
       {loading ? <p className="muted">{_("Loading quarantine entries…")}</p> : !data || data.entryCount === 0 ? <p className="empty-state">{_("No Quarantined Files. Detected threats will be isolated here for review.")}</p> : appliedSearch && data.matchedCount === 0 ? <p className="empty-state">{_("No matching entries. Try a different search term.")}</p> : data.entries.length === 0 ? <p className="empty-state">{_("No entries on this page.")}</p> : <div className="grouped-list quarantine-list" role="list">{data.entries.map((entry) => <article className="group-row quarantine-entry" role="listitem" key={entry.id}>
         <div className="quarantine-entry-content row-copy">
-          <header><h3 className="row-title">{entry.threatName || _("Unknown Threat")}</h3><span className="status-badge warning">{_("Quarantined")}</span></header>
+          <header><h3 className="row-title">{entry.threatName || _("Unknown Threat")}</h3></header>
           <p className="path-value">{_("Path")}: {entry.originalPath}</p>
           <dl className="metadata"><div><dt>{_("Quarantined")}</dt><dd>{formatDate(entry.detectionDate)}</dd></div><div><dt>{_("Size")}</dt><dd>{formatFileSize(entry.fileSize)}</dd></div></dl>
         </div>
@@ -317,5 +356,18 @@ export default function Quarantine({ active }: { active: boolean }) {
       "The quarantined file from {path} ('{threat}') will be permanently deleted. This action cannot be undone.",
       { path: confirmation.entry.originalPath, threat: confirmation.entry.threatName || _("Unknown Threat") },
     )}</p><div className="button-row"><button type="button" onClick={() => setConfirmation(null)}>{_("Cancel")}</button><button type="button" className="destructive" onClick={() => void actOnEntry()}>{confirmation.action === "restore" ? _("Restore Anyway") : _("Delete")}</button></div></Modal>}
+    {oldItems !== null && <Modal title={ngettext(
+      // Translators: {count} is the number of quarantined files that will be deleted.
+      "Delete {count} Item Older Than 30 Days?",
+      "Delete {count} Items Older Than 30 Days?",
+      oldItems.ids.length,
+      { count: oldItems.ids.length },
+    )} onClose={() => setOldItems(null)}><p>{_("Quarantined files detected more than 30 days ago will be permanently deleted. This action cannot be undone.")}</p>{oldItems.unplaced > 0 && <p>{ngettext(
+      // Translators: {count} is the number of quarantined files whose detection time cannot be read reliably, for example from a daylight saving time change.
+      "{count} file with an unclear detection time is kept.",
+      "{count} files with an unclear detection time are kept.",
+      oldItems.unplaced,
+      { count: oldItems.unplaced },
+    )}</p>}<div className="button-row"><button type="button" onClick={() => setOldItems(null)}>{_("Cancel")}</button><button type="button" className="destructive" onClick={() => void cleanupOld(oldItems.ids)}>{_("Delete")}</button></div></Modal>}
   </main>;
 }

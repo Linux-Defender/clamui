@@ -3,8 +3,8 @@ import { describe, expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { HelperTrustErrorDialog } from "../src/HelperTrustErrorDialog";
-import { helperTrustFailure, isHelperTrustError, recheckHelperAfterSave } from "../src/helperTrustError";
+import { helperStatusSentence, HelperTrustErrorDialog } from "../src/HelperTrustErrorDialog";
+import { helperStatusFrom, helperTrustFailure, isHelperTrustError, recheckHelperAfterSave } from "../src/helperTrustError";
 
 describe("helperTrustFailure", () => {
   test("classifies current, legacy, and unavailable helper diagnostics", () => {
@@ -85,5 +85,57 @@ describe("recheckHelperAfterSave", () => {
     }));
     expect(html).toContain("Installed helper version: 0.6.0. Expected version: 0.6.1.");
     expect(html).not.toContain(">Update Helper</button>");
+  });
+});
+
+describe("helper location", () => {
+  const nixStatus = {
+    version: "0.6.2",
+    installed: false,
+    installable: false,
+    needs_onboarding: false,
+    helper_path: "/nix/store/0000000000000000000000000000000-clamui-0.6.2/bin/clamui-apply-preferences",
+  };
+
+  test("shows the helper path the running build trusts", () => {
+    const status = helperStatusFrom(nixStatus);
+    expect(status?.helperPath).toBe(nixStatus.helper_path);
+    const html = renderToStaticMarkup(createElement(HelperTrustErrorDialog, {
+      rawError: "the canonical privileged helper is missing",
+      status,
+      installing: false,
+      installError: null,
+      onInstall: () => {},
+      onClose: () => {},
+    }));
+    expect(html).toContain(`<code>${nixStatus.helper_path}</code>`);
+    expect(html).not.toContain(">Install Helper</button>");
+  });
+
+  test("falls back to the standard path for relative or missing values", () => {
+    expect(helperStatusFrom({ ...nixStatus, helper_path: "bin/clamui-apply-preferences" })?.helperPath).toBeNull();
+    expect(helperStatusFrom({ ...nixStatus, helper_path: undefined })?.helperPath).toBeNull();
+  });
+});
+
+describe("helperStatusSentence", () => {
+  test("explains a missing helper instead of the internal status text", () => {
+    const sentence = helperStatusSentence("the canonical privileged helper is missing");
+    expect(sentence).toBe("ClamUI needs its system helper to save protected ClamAV settings, but the helper is not installed.");
+    expect(helperStatusSentence("Error: the canonical host privileged helper is unavailable")).toBe(sentence);
+  });
+
+  test("explains a helper that is not securely installed", () => {
+    const sentence = helperStatusSentence("the canonical privileged helper is not a root-owned immutable executable");
+    expect(sentence).toBe("ClamUI needs its system helper to save protected ClamAV settings, but the installed helper is not securely set up.");
+    expect(helperStatusSentence("legacy privileged helper libraries are not root-owned and immutable")).toBe(sentence);
+  });
+
+  test("keeps an unknown status text and falls back without one", () => {
+    const nixos = "Enable programs.clamui.enable to install the helper on NixOS.";
+    expect(helperStatusSentence(nixos)).toBe(nixos);
+    const fallback = "ClamUI needs its matching privileged helper to save system configuration.";
+    expect(helperStatusSentence(null)).toBe(fallback);
+    expect(helperStatusSentence(undefined)).toBe(fallback);
   });
 });

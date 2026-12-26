@@ -50,6 +50,8 @@
   --toast-shadow: 0 4px 16px rgb(0 0 0 / 18%);
   --dialog-shadow: 0 12px 32px rgb(0 0 0 / 28%);
   --backdrop: rgb(0 0 0 / 42%);
+  /* The select arrow in --muted; an SVG image cannot read variables. */
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2357616b' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   --text-label: 12px;
   --text-body: 14px;
   --text-hero: 16px;
@@ -111,10 +113,11 @@ button {
   line-height: 1.3;
 }
 
-button:hover:not(:disabled) { background: var(--hover-bg); }
-button:active:not(:disabled) { background: var(--selected-bg); }
-.button:not(.primary):not(.danger):not(.destructive):active:not(:disabled) { box-shadow: var(--pressed-shadow); }
+button:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--hover-bg); }
+button:active:not(:disabled):not([aria-disabled="true"]) { background: var(--selected-bg); }
+.button:not(.primary):not(.danger):not(.destructive):active:not(:disabled):not([aria-disabled="true"]) { box-shadow: var(--pressed-shadow); }
 button:disabled,
+button[aria-disabled="true"],
 input:disabled,
 select:disabled,
 textarea:disabled {
@@ -135,7 +138,7 @@ select { line-height: 20px; }
 select {
   appearance: none;
   padding-inline-end: 32px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2357616b' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-image: var(--select-chevron);
   background-position: right 8px center;
   background-repeat: no-repeat;
   background-size: 16px 16px;
@@ -266,6 +269,8 @@ summary:focus:not(:focus-visible) {
 /* Accent-filled buttons get an inner contrast ring so the outline stays visible. */
 .primary:focus-visible,
 .navigation-item[aria-current="page"]:focus-visible { box-shadow: inset 0 0 0 2px var(--accent-fg); }
+button.danger:focus-visible,
+button.destructive:focus-visible { box-shadow: inset 0 0 0 2px var(--danger-fg); }
 
 /* Small toggles keep their outset ring. */
 input[type="checkbox"]:focus-visible,
@@ -566,6 +571,10 @@ div.header-title > h1 {
   flex: 0 0 18px;
 }
 
+/* Between 800 and 1100 px a long header label gives way to its short form;
+   the button keeps its full name as aria-label. */
+.header-action-short-label { display: none; }
+
 .header-action-icon {
   inline-size: 20px;
   block-size: 20px;
@@ -615,7 +624,7 @@ div.header-title > h1 {
   box-shadow: var(--card-shadow);
 }
 
-.status-hero.ready { background: linear-gradient(135deg, var(--success-bg), transparent 70%), var(--surface); }
+.status-hero.ready { border-color: var(--success-border); }
 .overview-status-icon { display: grid; place-items: center; flex: 0 0 58px; height: 58px; border-radius: 50%; background: var(--group-bg); color: var(--muted); }
 .ready .overview-status-icon { background: var(--success-bg); color: var(--success); }
 .attention .overview-status-icon { color: var(--warning); }
@@ -695,6 +704,25 @@ p.helper-install-error {
 
 .preferences-save-report-details pre {
   font: 12px/1.45 var(--font-mono);
+}
+
+.scanner-missing p {
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.scanner-missing .button { flex: none; }
+
+/* A <pre> banner keeps its line breaks but must not run past the window. */
+pre.notice {
+  display: block;
+  max-width: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 12px/1.45 var(--font-mono);
+  user-select: text;
 }
 
 .notice,
@@ -815,6 +843,10 @@ p.success,
   gap: 12px;
   margin: 0 0 12px;
 }
+
+.page-header { flex-wrap: wrap; }
+.page-header > div:first-child { flex: 1 1 16rem; }
+.page-header > .actions { margin-inline-start: auto; }
 
 .page-header > div,
 .section-header > div { min-width: 0; }
@@ -1006,6 +1038,10 @@ p.success,
   flex: 0 0 auto;
 }
 
+/* A long status shares the row instead of covering its title ("Aktualisierungsdienst"). */
+.group-row > .row-copy { min-width: min-content; }
+.group-row > .status-badge:last-child:not(:first-child) { flex: 0 1 auto; }
+
 .component-row {
   display: block;
   min-height: 0;
@@ -1138,6 +1174,15 @@ details.audit-row > .audit-details {
 
 .check-row { flex-wrap: wrap; }
 
+.scan-power-off {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  margin-block-start: 8px;
+}
+
+.scan-power-off > p { margin: 0; }
+
 .switch-control input[type="checkbox"] {
   inline-size: 36px;
   block-size: 20px;
@@ -1224,6 +1269,29 @@ button.destructive:hover:not(:disabled) { border-color: var(--danger-hover); bac
 
 .icon-button .ui-icon { inline-size: 18px; block-size: 18px; }
 
+/* Icon-only buttons name themselves while focused from the keyboard; their
+   title tooltip only appears on pointer hover. */
+.icon-button[aria-label] { position: relative; }
+.icon-button[aria-label]:focus-visible::after { content: attr(aria-label); }
+.icon-button[aria-label]:focus-visible::after,
+.header-actions .button[aria-label]:focus-visible::after {
+  position: absolute;
+  inset-block-start: calc(100% + 6px);
+  inset-inline-end: 0;
+  z-index: 20;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  box-shadow: var(--menu-shadow);
+  color: var(--fg);
+  font-size: var(--text-label);
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
 .search-field {
   display: flex;
   align-items: center;
@@ -1299,7 +1367,8 @@ button.destructive:hover:not(:disabled) { border-color: var(--danger-hover); bac
   font-size: 12px;
   font-weight: 600;
   line-height: 1.25;
-  overflow-wrap: anywhere;
+  /* break-word, unlike anywhere, never splits a word that fits on a line ("Niedrig"). */
+  overflow-wrap: break-word;
   text-align: center;
 }
 
@@ -1790,6 +1859,14 @@ button.log-row:hover:not(:disabled),
 
 .scan-page .scan-actions { justify-content: flex-end; }
 
+/* Why VirusTotal is unavailable, shown beside the actions instead of only on hover. */
+.scan-actions-hint {
+  flex: 1 1 200px;
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-label);
+}
+
 .scan-page .scan-targets .target-row > .icon-button {
   flex: 0 0 32px;
   margin-inline-start: auto;
@@ -1803,6 +1880,11 @@ button.log-row:hover:not(:disabled),
 /* .result-threat-row > :first-child sets flex:1 1 auto with equal (0,2,0) specificity;
    target the icon through the row to win on source order instead of !important. */
 .result-threat-row > .threat-symbol { flex: 0 0 38px; }
+/* Longer translations move the actions below the threat instead of squeezing its name and badge. */
+.result-threat-row { flex-wrap: wrap; }
+.result-threat-row > .row-copy { flex: 1 1 14rem; }
+.result-threat-row > .actions { margin-inline-start: auto; }
+.result-threat-row .row { flex-wrap: wrap; gap: 4px 8px; }
 
 .preferences-shell .header-title { flex: 1 1 auto; }
 
@@ -1833,6 +1915,16 @@ button.log-row:hover:not(:disabled),
 .settings-preferences { min-width: 0; }
 .settings-preferences { display: grid; gap: 12px; }
 .settings-preferences > h2 { margin: 0; font-size: 14px; }
+.settings-preferences > .config-fieldset {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.settings-preferences > .config-fieldset:disabled { opacity: 0.72; }
+.managed-config-notice p { margin: 0; }
 .form-section { display: grid; gap: 10px; }
 
 .preference-section > h2,
@@ -2338,9 +2430,62 @@ dialog.modal-dialog.about-dialog { width: min(720px, calc(100vw - 32px)); }
   border: 0;
 }
 
-@media (max-width: 1100px) {
-  .header-action-label { display: none; }
+@media (max-width: 800px) {
+  .header-actions .header-action-label { display: none; }
   .header-actions { flex-wrap: nowrap; }
+  .header-actions .button { position: relative; }
+  .header-actions .button[aria-label]:focus-visible::after { content: attr(aria-label); }
+  /* The label that names the button stays in the accessibility tree, hidden
+     until keyboard focus turns it into the same bubble as above. */
+  .header-actions .header-action-name {
+    display: inline;
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .header-actions .button:focus-visible > .header-action-name {
+    /* Same look as the focus bubble of icon-only buttons. */
+    inset-block-start: calc(100% + 6px);
+    inset-inline-end: 0;
+    z-index: 20;
+    inline-size: max-content;
+    max-inline-size: calc(100vw - 24px);
+    block-size: auto;
+    padding: 4px 8px;
+    overflow: visible;
+    clip-path: none;
+    white-space: normal;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--surface);
+    box-shadow: var(--menu-shadow);
+    color: var(--fg);
+    font-size: var(--text-label);
+    font-weight: 600;
+    line-height: 1.3;
+    pointer-events: none;
+  }
+  /* The first action sits furthest left, so its bubble opens towards the window's middle. */
+  .header-actions > :first-child .header-action-name,
+  .header-actions > .button:first-child .header-action-name {
+    inset-inline-start: 0;
+    inset-inline-end: auto;
+  }
+}
+
+/* The exact complement of the query below: wide dashboards show their own Quick
+   Scan card, so the header drops its copy there, and no width shows both or none. */
+@media not all and (max-width: 1100px) {
+  .header-quick-scan.on-dashboard { display: none; }
+}
+
+@media (max-width: 1100px) {
+  .header-actions { flex-wrap: nowrap; }
+  .header-action-long-label { display: none; }
+  .header-action-short-label { display: inline; }
   /* Below this width the header already shows a compact Quick Scan icon button
      top-right; the dashboard's own large card would otherwise add an extra row. */
   .status-hero .dashboard-quick-scan { display: none; }
@@ -2369,6 +2514,8 @@ dialog.modal-dialog.about-dialog { width: min(720px, calc(100vw - 32px)); }
   .preferences-page { padding: 14px 12px 20px; }
   .page-header,
   .section-header { flex-direction: column; gap: 8px; }
+  /* In a column the 16rem basis would become the title's height. */
+  .page-header > div:first-child { flex: 0 0 auto; }
   .page-header > .actions,
   .section-header > .actions { width: 100%; }
 
@@ -2524,10 +2671,8 @@ dialog.modal-dialog.about-dialog { width: min(720px, calc(100vw - 32px)); }
     --terminal-bg: #0b1016;
     --pressed-shadow: inset 0 1px 2px rgb(0 0 0 / 32%);
     --card-shadow: none;
+    --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23a2adb9' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   }
-
-  select { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23a2adb9' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E"); }
-
 }
 
 /* Network snapshot page */
@@ -2960,3 +3105,47 @@ dialog.modal-dialog.about-dialog { width: min(720px, calc(100vw - 32px)); }
 .string-list-row.dragging { background: var(--control-bg); }
 .string-list-row.dragging > .drag-handle { cursor: grabbing; }
 .ui-icon.grip-icon { stroke-width: 3.5; }
+
+/* Startup notice when the host cannot get the helper from ClamUI. Padding,
+   gap and radius come from the shared .notice rule; the side margin follows
+   .page so the notice lines up with the page below. */
+.helper-notice {
+  flex: 0 0 auto;
+  align-items: flex-start;
+  margin: 12px 22px 0;
+}
+
+.helper-notice > .ui-icon { flex: 0 0 auto; color: var(--accent); }
+
+.helper-notice-copy {
+  display: grid;
+  flex: 1 1 0;
+  gap: 6px;
+  min-width: 0;
+}
+
+.helper-notice-copy p { margin: 0; }
+
+.helper-notice-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+}
+
+@media (max-width: 720px) {
+  .helper-notice { margin-inline: 12px; }
+}
+
+@media (max-width: 560px) {
+  .helper-notice { flex-wrap: wrap; }
+  .helper-notice-actions { flex-basis: 100%; justify-content: flex-end; }
+}
+
+.daemon-countdown {
+  margin-left: auto;
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}

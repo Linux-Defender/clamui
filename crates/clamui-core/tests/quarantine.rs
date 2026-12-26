@@ -274,15 +274,89 @@ fn cleanup_removes_only_old_payloads_that_are_really_gone() {
         .unwrap();
     drop(connection);
 
-    assert_eq!(
-        dispatch(&test.context, "cleanup", json!({"days": 30})).unwrap()["removed"],
-        1
-    );
+    let fresh = test.root.path().join("fresh.bin");
+    fs::write(&fresh, b"fresh payload").unwrap();
+    quarantine(&test.context, &fresh);
+
+    let counted = dispatch(&test.context, "count_old", json!({"days": 30})).unwrap();
+    assert_eq!(counted["count"], 1);
+    assert_eq!(counted["ids"], json!([id]));
+    assert!(payload.exists(), "counting must not delete anything");
+    // The cleanup deletes only the previewed entries, so an entry that aged
+    // or appeared in between is never reached.
+    let report = dispatch(&test.context, "cleanup", json!({"ids": [], "days": 30})).unwrap();
+    assert_eq!(report["removed"], 0);
+    assert!(payload.exists());
+    let report = dispatch(
+        &test.context,
+        "cleanup",
+        json!({"ids": counted["ids"], "days": 30}),
+    )
+    .unwrap();
+    assert_eq!(report["removed"], 1);
+    assert_eq!(report["failed"], json!([]));
     assert!(!payload.exists());
     assert_eq!(
-        dispatch(&test.context, "statistics", json!({})).unwrap()["entry_count"],
+        dispatch(&test.context, "count_old", json!({"days": 30})).unwrap()["count"],
         0
     );
+    assert_eq!(
+        dispatch(&test.context, "statistics", json!({})).unwrap()["entry_count"],
+        1
+    );
+}
+
+#[test]
+fn cleanup_never_deletes_a_previewed_id_that_is_not_old() {
+    let test = TestContext::new();
+    let source = test.root.path().join("young.bin");
+    fs::write(&source, b"young payload").unwrap();
+    let result = quarantine(&test.context, &source);
+    let id = result["entry"]["id"].as_i64().unwrap();
+    let report = dispatch(&test.context, "cleanup", json!({"ids": [id], "days": 30})).unwrap();
+    assert_eq!(report["removed"], 0);
+    assert_eq!(
+        dispatch(&test.context, "statistics", json!({})).unwrap()["entry_count"],
+        1
+    );
+}
+
+/// The Python backend stored `datetime.now().isoformat()`: the local clock
+/// without an offset. Run with TZ=America/New_York and TZ=Europe/Berlin; in
+/// UTC both readings agree.
+#[test]
+fn cleanup_reads_legacy_detection_dates_in_the_local_time_zone() {
+    use jiff::{tz::TimeZone, SignedDuration, Timestamp};
+    let test = TestContext::new();
+    let zone = TimeZone::system();
+    let cutoff = Timestamp::now() - SignedDuration::from_hours(30 * 24);
+    let local_clock = |shift_minutes: i64| {
+        (cutoff + SignedDuration::from_mins(shift_minutes))
+            .to_zoned_datetime(zone.clone())
+            .strftime("%Y-%m-%dT%H:%M:%S%.6f")
+            .to_string()
+    };
+    let mut ids = Vec::new();
+    for (name, shift) in [("young-legacy.bin", 30), ("old-legacy.bin", -30)] {
+        let source = test.root.path().join(name);
+        fs::write(&source, name).unwrap();
+        let id = quarantine(&test.context, &source)["entry"]["id"]
+            .as_i64()
+            .unwrap();
+        let connection = Connection::open(test.data_dir().join("quarantine.db")).unwrap();
+        connection
+            .execute(
+                "UPDATE quarantine SET detection_date = ?1 WHERE id = ?2",
+                params![local_clock(shift), id],
+            )
+            .unwrap();
+        ids.push(id);
+    }
+
+    let counted = dispatch(&test.context, "count_old", json!({"days": 30})).unwrap();
+    assert_eq!(counted["count"], 1, "only the entry older than 30 days");
+    assert_eq!(counted["ids"], json!([ids[1]]));
+    assert_eq!(counted["unplaced"], 0);
 }
 
 #[test]
@@ -403,6 +477,228 @@ fn startup_preserves_pending_payload_when_an_original_replacement_exists() {
 }
 
 #[test]
+fn delete_removes_an_entry_whose_stored_file_is_missing() {
+    let test = TestContext::new();
+    let source = test.root.path().join("missing-payload.bin");
+    fs::write(&source, b"payload").unwrap();
+    let quarantined = quarantine(&test.context, &source);
+    let id = quarantined["entry"]["id"].as_i64().unwrap();
+    let payload = PathBuf::from(quarantined["entry"]["quarantine_path"].as_str().unwrap());
+    fs::remove_file(&payload).unwrap();
+
+    let deleted = dispatch(&test.context, "delete", json!({"id": id})).unwrap();
+    assert_eq!(deleted["status"], "success", "{deleted}");
+    assert_eq!(
+        dispatch(&test.context, "statistics", json!({})).unwrap()["entry_count"],
+        0
+    );
+}
+
+#[test]
+fn delete_keeps_an_entry_when_the_quarantine_folder_is_unavailable() {
+    let test = TestContext::new();
+    let source = test.root.path().join("unmounted.bin");
+    fs::write(&source, b"payload").unwrap();
+    let quarantined = quarantine(&test.context, &source);
+    let id = quarantined["entry"]["id"].as_i64().unwrap();
+    let payload = PathBuf::from(quarantined["entry"]["quarantine_path"].as_str().unwrap());
+    let detached = test.root.path().join("detached-volume");
+    fs::rename(test.quarantine_dir(), &detached).unwrap();
+
+    let deleted = dispatch(&test.context, "delete", json!({"id": id})).unwrap();
+    assert_ne!(deleted["status"], "success");
+    assert_eq!(
+        dispatch(&test.context, "statistics", json!({})).unwrap()["entry_count"],
+        1
+    );
+    assert!(!test.quarantine_dir().exists());
+    assert_eq!(
+        fs::read(detached.join(payload.file_name().unwrap())).unwrap(),
+        b"payload"
+    );
+}
+
+#[test]
+fn delete_keeps_an_entry_when_an_unmounted_root_leaves_an_empty_directory() {
+    let test = TestContext::new();
+    let source = test.root.path().join("unmounted.bin");
+    fs::write(&source, b"payload").unwrap();
+    let quarantined = quarantine(&test.context, &source);
+    let id = quarantined["entry"]["id"].as_i64().unwrap();
+    let payload = PathBuf::from(quarantined["entry"]["quarantine_path"].as_str().unwrap());
+    let detached = test.root.path().join("detached-volume");
+    fs::rename(test.quarantine_dir(), &detached).unwrap();
+
+    fs::create_dir(test.quarantine_dir()).unwrap();
+
+    let deleted = dispatch(&test.context, "delete", json!({"id": id})).unwrap();
+    assert_ne!(deleted["status"], "success");
+    assert_eq!(
+        dispatch(&test.context, "statistics", json!({})).unwrap()["entry_count"],
+        1
+    );
+    assert!(test.quarantine_dir().is_dir());
+    assert_eq!(
+        fs::read(detached.join(payload.file_name().unwrap())).unwrap(),
+        b"payload"
+    );
+}
+
+#[test]
+fn delete_keeps_a_legacy_entry_whose_payload_is_missing() {
+    let test = TestContext::new();
+    let source = test.root.path().join("legacy-missing.bin");
+    fs::write(&source, b"payload").unwrap();
+    let quarantined = quarantine(&test.context, &source);
+    let id = quarantined["entry"]["id"].as_i64().unwrap();
+    let payload = PathBuf::from(quarantined["entry"]["quarantine_path"].as_str().unwrap());
+    fs::remove_file(payload).unwrap();
+    let connection = Connection::open(test.data_dir().join("quarantine.db")).unwrap();
+    connection
+        .execute(
+            "UPDATE quarantine SET directory_id = NULL WHERE id = ?1",
+            [id],
+        )
+        .unwrap();
+
+    let deleted = dispatch(&test.context, "delete", json!({"id": id})).unwrap();
+    assert_ne!(deleted["status"], "success");
+    assert_eq!(
+        dispatch(&test.context, "statistics", json!({})).unwrap()["entry_count"],
+        1
+    );
+}
+
+#[test]
+fn invalid_directory_markers_are_replaced_with_a_fresh_identity() {
+    for marker in [b"".as_slice(), b"broken-uuid"] {
+        let test = TestContext::new();
+        let earlier_source = test.root.path().join("earlier.bin");
+        fs::write(&earlier_source, b"earlier").unwrap();
+        let earlier = quarantine(&test.context, &earlier_source);
+        let earlier_id = earlier["entry"]["id"].as_i64().unwrap();
+        let earlier_payload = PathBuf::from(earlier["entry"]["quarantine_path"].as_str().unwrap());
+        let marker_path = test.quarantine_dir().join(".clamui-directory-id");
+        fs::write(&marker_path, marker).unwrap();
+        let source = test.root.path().join("infected.bin");
+        fs::write(&source, b"payload").unwrap();
+
+        let quarantined = quarantine(&test.context, &source);
+        assert_eq!(quarantined["status"], "success", "{quarantined}");
+        let id = quarantined["entry"]["id"].as_i64().unwrap();
+        let payload = PathBuf::from(quarantined["entry"]["quarantine_path"].as_str().unwrap());
+        assert_eq!(fs::read(&payload).unwrap(), b"payload");
+        let repaired = fs::read_to_string(&marker_path).unwrap();
+        assert!(uuid::Uuid::try_parse(&repaired).is_ok(), "{repaired:?}");
+        let set_aside: Vec<_> = fs::read_dir(test.quarantine_dir())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| {
+                path.file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with(".clamui-directory-id.invalid-")
+            })
+            .collect();
+        assert_eq!(set_aside.len(), 1, "{set_aside:?}");
+        assert_eq!(fs::read(&set_aside[0]).unwrap(), marker);
+        let connection = Connection::open(test.data_dir().join("quarantine.db")).unwrap();
+        let directory_id: Option<String> = connection
+            .query_row(
+                "SELECT directory_id FROM quarantine WHERE id = ?1",
+                [id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(directory_id.as_deref(), Some(repaired.as_str()));
+
+        // The entry stored under the previous identity can no longer be verified.
+        fs::remove_file(earlier_payload).unwrap();
+        let deleted = dispatch(&test.context, "delete", json!({"id": earlier_id})).unwrap();
+        assert_ne!(deleted["status"], "success");
+
+        fs::remove_file(payload).unwrap();
+        let deleted = dispatch(&test.context, "delete", json!({"id": id})).unwrap();
+        assert_eq!(deleted["status"], "success", "{deleted}");
+        assert_eq!(
+            dispatch(&test.context, "statistics", json!({})).unwrap()["entry_count"],
+            1
+        );
+    }
+}
+
+#[test]
+fn concurrent_repairs_of_an_invalid_marker_agree_on_one_identity() {
+    let test = TestContext::new();
+    fs::create_dir_all(test.quarantine_dir()).unwrap();
+    let marker_path = test.quarantine_dir().join(".clamui-directory-id");
+    fs::write(&marker_path, b"broken-uuid").unwrap();
+    let sources: Vec<_> = (0..8)
+        .map(|index| {
+            let source = test.root.path().join(format!("concurrent-{index}.bin"));
+            fs::write(&source, b"payload").unwrap();
+            source
+        })
+        .collect();
+
+    let ids: Vec<i64> = std::thread::scope(|scope| {
+        let workers: Vec<_> = sources
+            .iter()
+            .map(|source| scope.spawn(|| quarantine(&test.context, source)))
+            .collect();
+        workers
+            .into_iter()
+            .map(|worker| {
+                let result = worker.join().unwrap();
+                assert_eq!(result["status"], "success", "{result}");
+                result["entry"]["id"].as_i64().unwrap()
+            })
+            .collect()
+    });
+
+    let marker = fs::read_to_string(&marker_path).unwrap();
+    let connection = Connection::open(test.data_dir().join("quarantine.db")).unwrap();
+    for id in ids {
+        let directory_id: Option<String> = connection
+            .query_row(
+                "SELECT directory_id FROM quarantine WHERE id = ?1",
+                [id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(directory_id.as_deref(), Some(marker.as_str()));
+    }
+}
+
+#[test]
+fn cleanup_keeps_an_old_entry_whose_stored_file_is_missing() {
+    let test = TestContext::new();
+    let source = test.root.path().join("old-missing.bin");
+    fs::write(&source, b"payload").unwrap();
+    let quarantined = quarantine(&test.context, &source);
+    let id = quarantined["entry"]["id"].as_i64().unwrap();
+    let payload = PathBuf::from(quarantined["entry"]["quarantine_path"].as_str().unwrap());
+    fs::remove_file(&payload).unwrap();
+    let connection = Connection::open(test.data_dir().join("quarantine.db")).unwrap();
+    connection
+        .execute(
+            "UPDATE quarantine SET detection_date = '2000-01-01T00:00:00' WHERE id = ?1",
+            [id],
+        )
+        .unwrap();
+    drop(connection);
+
+    assert_eq!(
+        dispatch(&test.context, "cleanup", json!({"ids": [id], "days": 30})).unwrap()["removed"],
+        0
+    );
+    assert_eq!(
+        dispatch(&test.context, "statistics", json!({})).unwrap()["entry_count"],
+        1
+    );
+}
+
+#[test]
 fn cleanup_preserves_metadata_when_the_payload_root_is_unavailable() {
     let test = TestContext::new();
     let source = test.root.path().join("unavailable-root.bin");
@@ -417,7 +713,7 @@ fn cleanup_preserves_metadata_when_the_payload_root_is_unavailable() {
     drop(connection);
 
     assert_eq!(
-        dispatch(&test.context, "cleanup", json!({"days": 30})).unwrap()["removed"],
+        dispatch(&test.context, "cleanup", json!({"ids": [id], "days": 30})).unwrap()["removed"],
         0
     );
     assert_eq!(
@@ -694,8 +990,39 @@ fn ui_list_applies_locale_lowercasing_to_literals_and_lossy_paths_without_foldin
 #[test]
 fn regression_cleanup_rejects_days_outside_the_timestamp_range() {
     let test = TestContext::new();
-    let result = dispatch(&test.context, "cleanup", json!({"days": i64::MAX}));
+    let result = dispatch(
+        &test.context,
+        "cleanup",
+        json!({"ids": [], "days": i64::MAX}),
+    );
     assert!(result.unwrap_err().contains("days"));
+}
+
+#[test]
+fn cleanup_refuses_a_request_without_previewed_ids() {
+    let test = TestContext::new();
+    let source = test.root.path().join("unbound.bin");
+    fs::write(&source, b"payload").unwrap();
+    let id = quarantine(&test.context, &source)["entry"]["id"]
+        .as_i64()
+        .unwrap();
+    let connection = Connection::open(test.data_dir().join("quarantine.db")).unwrap();
+    connection
+        .execute(
+            "UPDATE quarantine SET detection_date = '2000-01-01T00:00:00Z' WHERE id = ?1",
+            [id],
+        )
+        .unwrap();
+    drop(connection);
+    for args in [json!({"days": 30}), json!({"ids": "all", "days": 30})] {
+        assert!(dispatch(&test.context, "cleanup", args)
+            .unwrap_err()
+            .contains("ids"));
+    }
+    assert_eq!(
+        dispatch(&test.context, "statistics", json!({})).unwrap()["entry_count"],
+        1
+    );
 }
 
 #[test]
@@ -762,4 +1089,227 @@ fn regression_quarantine_rejects_nonregular_input_without_waiting() {
         let result = result.expect("opening nonregular input must return promptly");
         assert_ne!(result["status"], "success");
     });
+}
+
+#[test]
+fn failed_source_unlink_does_not_leave_recoverable_duplicates() {
+    // Root can unlink from a read-only directory despite its mode.
+    if unsafe { libc::geteuid() } == 0 {
+        return;
+    }
+    let test = TestContext::new();
+    let directory = test.root.path().join("read-only");
+    fs::create_dir(&directory).unwrap();
+    let source = directory.join("infected.bin");
+    fs::write(&source, b"quarantine test payload").unwrap();
+    fs::set_permissions(&directory, fs::Permissions::from_mode(0o555)).unwrap();
+
+    let result = quarantine(&test.context, &source);
+    fs::set_permissions(&directory, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(result["status"], "permission_denied");
+    assert_eq!(fs::read(&source).unwrap(), b"quarantine test payload");
+    fs::remove_file(&source).unwrap();
+
+    let listed = dispatch(&test.context, "list", json!({})).unwrap();
+    assert_eq!(listed["entry_count"], 0);
+    let contents = fs::read_dir(test.quarantine_dir())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect::<Vec<_>>();
+    assert_eq!(contents, [".clamui-directory-id"]);
+    let db = Connection::open(test.data_dir().join("quarantine.db")).unwrap();
+    let pending: i64 = db
+        .query_row("SELECT COUNT(*) FROM quarantine_pending", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(pending, 0);
+}
+
+#[test]
+fn quarantines_and_restores_a_maximum_length_filename() {
+    let test = TestContext::new();
+    let source = test.root.path().join("a".repeat(255));
+    fs::write(&source, b"quarantine test payload").unwrap();
+
+    let quarantined = quarantine(&test.context, &source);
+    assert_eq!(quarantined["status"], "success", "{quarantined}");
+    assert!(!source.exists());
+
+    let id = &quarantined["entry"]["id"];
+    let restored = dispatch(&test.context, "restore", json!({"id": id})).unwrap();
+    assert_eq!(restored["status"], "success");
+    assert_eq!(fs::read(&source).unwrap(), b"quarantine test payload");
+}
+
+fn context_with_home(root: &Path) -> Context {
+    let home = root.join("home/user");
+    fs::create_dir_all(&home).unwrap();
+    context_with_home_path(root, home)
+}
+
+fn context_with_home_path(root: &Path, home: PathBuf) -> Context {
+    Context::with_paths(Paths {
+        home,
+        config_dir: root.join("config/clamui"),
+        data_dir: root.join("data/clamui"),
+    })
+    .unwrap()
+}
+
+fn running_as_root() -> bool {
+    fs::metadata("/proc/self")
+        .map(|m| std::os::unix::fs::MetadataExt::uid(&m) == 0)
+        .unwrap_or(false)
+}
+
+#[test]
+fn regression_restores_into_a_home_directory_below_var() {
+    // Fedora Atomic keeps home directories in /var/home. Root keeps the old rules.
+    if running_as_root() {
+        return;
+    }
+    let root = tempfile::tempdir_in("/var/tmp").unwrap();
+    let context = context_with_home(root.path());
+    let source = root.path().join("home/user/Downloads/nested/infected.bin");
+    fs::create_dir_all(source.parent().unwrap()).unwrap();
+    fs::write(&source, b"quarantined payload").unwrap();
+
+    let quarantined = quarantine(&context, &source);
+    assert_eq!(quarantined["status"], "success");
+    // A missing intermediate directory is recreated.
+    fs::remove_dir_all(root.path().join("home/user/Downloads")).unwrap();
+    let restored = dispatch(
+        &context,
+        "restore",
+        json!({"id": quarantined["entry"]["id"]}),
+    )
+    .unwrap();
+    assert_eq!(restored["status"], "success", "{restored}");
+    assert_eq!(fs::read(&source).unwrap(), b"quarantined payload");
+}
+
+#[test]
+fn restore_does_not_follow_a_re_pointed_home_symlink() {
+    // A HOME spelled through a symlink must not let a later change of that
+    // symlink redirect a restore into another directory.
+    if running_as_root() {
+        return;
+    }
+    let root = tempfile::tempdir_in("/var/tmp").unwrap();
+    fs::create_dir_all(root.path().join("first/user")).unwrap();
+    fs::create_dir_all(root.path().join("second/user")).unwrap();
+    let alias_root = tempfile::tempdir().unwrap();
+    let alias = alias_root.path().join("home");
+    symlink(root.path().join("first"), &alias).unwrap();
+    let context = context_with_home_path(root.path(), alias.join("user"));
+    let source = alias.join("user/infected.bin");
+    fs::write(&source, b"quarantined payload").unwrap();
+    let quarantined = quarantine(&context, &source);
+    assert_eq!(quarantined["status"], "success");
+    let payload = PathBuf::from(quarantined["entry"]["quarantine_path"].as_str().unwrap());
+
+    fs::remove_file(&alias).unwrap();
+    symlink(root.path().join("second"), &alias).unwrap();
+    let restored = dispatch(
+        &context,
+        "restore",
+        json!({"id": quarantined["entry"]["id"]}),
+    )
+    .unwrap();
+    assert_ne!(restored["status"], "success");
+    assert!(!root.path().join("second/user/infected.bin").exists());
+    assert!(payload.exists());
+}
+
+#[test]
+fn restore_does_not_follow_a_parent_outside_home_replaced_by_a_home_symlink() {
+    let root = tempfile::tempdir_in("/var/tmp").unwrap();
+    let context = context_with_home(root.path());
+    let scan_root = tempfile::tempdir().unwrap();
+    let scan = scan_root.path().join("scan");
+    let source = scan.join("infected.bin");
+    fs::create_dir_all(&scan).unwrap();
+    fs::write(&source, b"quarantined payload").unwrap();
+    let quarantined = quarantine(&context, &source);
+    assert_eq!(quarantined["status"], "success");
+    let payload = PathBuf::from(quarantined["entry"]["quarantine_path"].as_str().unwrap());
+
+    fs::remove_dir(&scan).unwrap();
+    symlink(root.path().join("home/user"), &scan).unwrap();
+    let restored = dispatch(
+        &context,
+        "restore",
+        json!({"id": quarantined["entry"]["id"]}),
+    )
+    .unwrap();
+    assert_ne!(restored["status"], "success");
+    assert!(!root.path().join("home/user/infected.bin").exists());
+    assert!(payload.exists());
+}
+
+#[test]
+fn restore_inside_home_does_not_follow_a_replaced_parent_symlink() {
+    let root = tempfile::tempdir_in("/var/tmp").unwrap();
+    let context = context_with_home(root.path());
+    let source = root.path().join("home/user/docs/infected.bin");
+    let other = root.path().join("home/user/other");
+    fs::create_dir_all(source.parent().unwrap()).unwrap();
+    fs::create_dir_all(&other).unwrap();
+    fs::write(&source, b"quarantined payload").unwrap();
+    let quarantined = quarantine(&context, &source);
+    assert_eq!(quarantined["status"], "success");
+    let payload = PathBuf::from(quarantined["entry"]["quarantine_path"].as_str().unwrap());
+
+    fs::remove_dir(root.path().join("home/user/docs")).unwrap();
+    symlink(&other, root.path().join("home/user/docs")).unwrap();
+    let restored = dispatch(
+        &context,
+        "restore",
+        json!({"id": quarantined["entry"]["id"]}),
+    )
+    .unwrap();
+    assert_ne!(restored["status"], "success");
+    assert!(!other.join("infected.bin").exists());
+    assert!(payload.exists());
+}
+
+#[test]
+fn restore_below_var_outside_home_stays_blocked() {
+    let root = tempfile::tempdir_in("/var/tmp").unwrap();
+    let context = context_with_home(root.path());
+    let source = root.path().join("outside/infected.bin");
+    fs::create_dir_all(source.parent().unwrap()).unwrap();
+    fs::write(&source, b"quarantined payload").unwrap();
+
+    let quarantined = quarantine(&context, &source);
+    assert_eq!(quarantined["status"], "success");
+    let restored = dispatch(
+        &context,
+        "restore",
+        json!({"id": quarantined["entry"]["id"]}),
+    )
+    .unwrap();
+    assert_ne!(restored["status"], "success");
+    assert!(!source.exists());
+}
+
+#[test]
+fn restore_ignores_a_home_that_the_user_does_not_own() {
+    // A redirected HOME must not unlock protected locations.
+    let root = tempfile::tempdir_in("/var/tmp").unwrap();
+    let context = context_with_home_path(root.path(), PathBuf::from("/var/tmp"));
+    let source = root.path().join("infected.bin");
+    fs::write(&source, b"quarantined payload").unwrap();
+
+    let quarantined = quarantine(&context, &source);
+    assert_eq!(quarantined["status"], "success");
+    let restored = dispatch(
+        &context,
+        "restore",
+        json!({"id": quarantined["entry"]["id"]}),
+    )
+    .unwrap();
+    assert_ne!(restored["status"], "success");
+    assert!(!source.exists());
 }

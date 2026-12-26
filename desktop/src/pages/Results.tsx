@@ -2,13 +2,14 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Icon, type IconName } from "../Icon";
 import { Modal } from "../Modal";
 import { _, ngettext, scanStatusLabel } from "../i18n";
-import { copyText, navigate, onEvent, openExternal, request, saveText } from "../api";
+import { copyText, navigate, onEvent, openExternal, request, saveText, errorMessage } from "../api";
 import { formatScanOutput } from "../scanOutput";
 import { scanLogChunks } from "../scanLog";
 import { ScanLogViewport } from "../ScanLogViewport";
 import { resultStore } from "../resultStore";
+import { quarantineThreats } from "../quarantineThreats";
 
-type Threat = { file_path: string; threat_name: string; category?: string; severity?: string };
+type Threat = { file_path: string; threat_name: string; category?: string; severity?: string; engine?: string };
 type ScanResult = { id?: string; status: string; path?: string; stdout?: string; stderr?: string; scanned_files?: number; scanned_dirs?: number; infected_count?: number; threat_details?: Threat[]; skipped_files?: string[]; skipped_count?: number; warning_message?: string; nonfatal_warnings?: string[]; error_message?: string | null; per_target_results?: ScanResult[] };
 type VTDetection = { engine_name: string; category: string; result?: string | null };
 type VTResult = { status: string; file_path: string; sha256?: string; detections?: number; total_engines?: number; detection_details?: VTDetection[]; scan_date?: string; permalink?: string; error_message?: string; duration?: number };
@@ -99,6 +100,9 @@ function ScanResultPanel({ result }: { result: ScanResult }) {
   const [fullscreen, setFullscreen] = useState(false);
   const outputCache = useRef<{ result: ScanResult; output: string } | null>(null);
   const threats = result.threat_details ?? [];
+  // YARA-X rule matches need a review first, so "Quarantine All" leaves them out.
+  const clamavThreats = threats.filter((threat) => threat.engine !== "yara");
+  const ruleMatches = threats.length - clamavThreats.length;
   const visibleThreats = threats.slice(0, shown);
   const logChunks = useMemo(() => scanLogChunks(result), [result]);
   const threatCount = result.infected_count ?? threats.length;
@@ -122,7 +126,7 @@ function ScanResultPanel({ result }: { result: ScanResult }) {
   };
   const handleCopyOrExport = () => {
     setError(null);
-    void copyOrExport().catch((reason: unknown) => setError(String(reason)));
+    void copyOrExport().catch((reason: unknown) => setError(errorMessage(reason)));
   };
 
   const exclude = async (threat: Threat) => {
@@ -135,7 +139,7 @@ function ScanResultPanel({ result }: { result: ScanResult }) {
       if (!alreadyPresent) await request("settings.update", { exclusion_patterns: [...existing, { pattern: threat.file_path, type: "file", enabled: true }] });
       setQuarantined((current) => new Set(current).add(`excluded:${threat.file_path}`));
     } catch (reason) {
-      setError(String(reason));
+      setError(errorMessage(reason));
     } finally {
       setBusy(false);
     }
@@ -146,17 +150,7 @@ function ScanResultPanel({ result }: { result: ScanResult }) {
     setBusy(true);
     setError(null);
     const threatsToMove = target.kind === "single" ? [target.threat] : target.threats;
-    const failures: string[] = [];
-    const completed: string[] = [];
-    for (const threat of threatsToMove) {
-      try {
-        const response = await request<{ status: string; error_message?: string }>("quarantine.quarantine", { path: threat.file_path, threat_name: threat.threat_name });
-        if (response.status === "success") completed.push(threat.file_path);
-        else failures.push(`${threat.file_path}: ${response.error_message || response.status}`);
-      } catch (reason) {
-        failures.push(`${threat.file_path}: ${String(reason)}`);
-      }
-    }
+    const { completed, failures } = await quarantineThreats(threatsToMove);
     setQuarantined((current) => {
       const next = new Set(current);
       completed.forEach((path) => next.add(path));
@@ -178,7 +172,7 @@ function ScanResultPanel({ result }: { result: ScanResult }) {
         </div>
         <div className="actions">
           {logChunks.length === 0 && <button className="button" onClick={handleCopyOrExport}><Icon name="copy" />{_("Copy or Export")}</button>}
-          {threats.length > 0 && <button className="button primary" disabled={busy || threats.every((threat) => quarantined.has(threat.file_path))} onClick={() => setConfirmation({ kind: "all", threats: threats.filter((threat) => !quarantined.has(threat.file_path)) })}>{_("Quarantine All")}</button>}
+          {clamavThreats.length > 0 && <button className="button primary" disabled={busy || clamavThreats.every((threat) => quarantined.has(threat.file_path))} onClick={() => setConfirmation({ kind: "all", threats: clamavThreats.filter((threat) => !quarantined.has(threat.file_path)) })}>{_("Quarantine All")}</button>}
         </div>
       </div>
       <dl className="result-metrics">
@@ -193,11 +187,11 @@ function ScanResultPanel({ result }: { result: ScanResult }) {
     </section>
     {error && <pre className="notice error" role="alert">{error}</pre>}
 
-    {threats.length > 0 && <section className="threats-panel" aria-labelledby="detected-threats-title"><header className="section-header"><div><h2 id="detected-threats-title">{_("Detected Threats")}</h2>{threats.length > PAGE_SIZE && <p className="notice warning">{_("Large result set: displaying threats in batches.")}</p>}</div></header><div className="grouped-list">{visibleThreats.map((threat, index) => {
+    {threats.length > 0 && <section className="threats-panel" aria-labelledby="detected-threats-title"><header className="section-header"><div><h2 id="detected-threats-title">{_("Detected Threats")}</h2>{ruleMatches > 0 && <p className="notice warning">{ngettext("{count} file matched a YARA rule. Rule matches are indicators, not confirmed malware, and can be false positives. Check each file before you move it to quarantine; Quarantine All leaves them out.", "{count} files matched a YARA rule. Rule matches are indicators, not confirmed malware, and can be false positives. Check each file before you move it to quarantine; Quarantine All leaves them out.", ruleMatches, { count: ruleMatches })}</p>}{threats.length > PAGE_SIZE && <p className="notice warning">{_("Large result set: displaying threats in batches.")}</p>}</div></header><div className="grouped-list">{visibleThreats.map((threat, index) => {
       const key = `${threat.file_path}-${index}`;
       const moved = quarantined.has(threat.file_path);
       const excluded = quarantined.has(`excluded:${threat.file_path}`);
-      return <article className="group-row result-threat-row" key={key}><span className="threat-symbol"><Icon name="warning" /></span><div className="row-copy"><div className="row"><strong>{threat.threat_name}</strong><span className={`status-badge ${threat.severity === "critical" || threat.severity === "high" ? "error" : "warning"}`}>{threatLabel(threat.severity, threat.category)}</span></div><code className="path-value">{threat.file_path}</code></div><div className="actions"><button className="button primary" onClick={() => setConfirmation({ kind: "single", threat })} disabled={busy || moved}>{moved ? _("Quarantined") : _("Quarantine")}</button><button className="button" onClick={() => void exclude(threat)} disabled={busy || excluded}>{excluded ? _("Excluded") : _("Exclude")}</button><button className="button" onClick={() => void copyText(threat.file_path).catch((reason: unknown) => setError(String(reason)))}><Icon name="copy" />{_("Copy Path")}</button></div></article>;
+      return <article className="group-row result-threat-row" key={key}><span className="threat-symbol"><Icon name="warning" /></span><div className="row-copy"><div className="row"><strong>{threat.threat_name}</strong>{threat.engine === "yara" && <span className="status-badge">{_("Rule match (YARA)")}</span>}<span className={`status-badge ${threat.severity === "critical" || threat.severity === "high" ? "error" : "warning"}`}>{threatLabel(threat.severity, threat.category)}</span></div><code className="path-value">{threat.file_path}</code></div><div className="actions"><button className="button primary" onClick={() => setConfirmation({ kind: "single", threat })} disabled={busy || moved}>{moved ? _("Quarantined") : _("Quarantine")}</button><button className="button" onClick={() => void exclude(threat)} disabled={busy || excluded}>{excluded ? _("Excluded") : _("Exclude")}</button><button className="button" onClick={() => void copyText(threat.file_path).catch((reason: unknown) => setError(errorMessage(reason)))}><Icon name="copy" />{_("Copy Path")}</button></div></article>;
     })}{shown < threats.length && <button className="button" onClick={() => setShown((current) => current + PAGE_SIZE)}>{_("Show {count} more", { count: Math.min(PAGE_SIZE, threats.length - shown) })}</button>}</div></section>}
 
     {(result.skipped_files?.length ?? 0) > 0 && <details className="grouped-list"><summary>{_("Files Not Accessible")}</summary>{result.skipped_files!.slice(0, 100).map((path) => <div className="group-row" key={path}><code className="path-value">{path}</code></div>)}{result.skipped_files!.length > 100 && <p className="muted">{_("Additional inaccessible files are omitted from this view.")}</p>}</details>}
@@ -235,12 +229,12 @@ function VirusTotalPanel({ result }: { result: VTResult }) {
       if (byteSize(exportData) > LARGE_COPY_BYTES) await saveText(exportData, "clamui_virustotal_results.json", [{ name: _("JSON Files"), extensions: ["json"] }]);
       else await copyText(exportData);
     } catch (reason) {
-      setError(String(reason));
+      setError(errorMessage(reason));
     }
   };
 
   return <section className="results-summary grouped-list" aria-labelledby="virustotal-results-title">
-    <div className="group-row"><div className="row-copy"><div className="row"><h2 id="virustotal-results-title" className="row-title">{_("VirusTotal Results")}</h2><span className={`status-badge ${badge}`}>{virusTotalStatusLabel(result.status)}</span></div><dl className="summary-list"><div><dt>{_("File")}</dt><dd><code className="path-value">{result.file_path}</code></dd></div>{result.sha256 && <div><dt>SHA256</dt><dd><code className="path-value">{result.sha256}</code></dd></div>}<div><dt>{_("Detections")}</dt><dd>{result.detections ?? 0}/{result.total_engines ?? 0}</dd></div>{result.scan_date && <div><dt>{_("Last scanned")}</dt><dd>{result.scan_date}</dd></div>}</dl></div><div className="actions"><button className="button" onClick={() => void copyOrExport()}><Icon name="copy" />{byteSize(exportData) > LARGE_COPY_BYTES ? _("Export JSON") : _("Copy JSON")}</button><button className="button" onClick={() => void copyText(result.file_path).catch((reason: unknown) => setError(String(reason)))}><Icon name="copy" />{_("Copy Path")}</button>{result.sha256 && <button className="button" onClick={() => void copyText(result.sha256!).catch((reason: unknown) => setError(String(reason)))}><Icon name="copy" />{_("Copy Hash")}</button>}{result.permalink && <button className="button primary" onClick={() => void openExternal(result.permalink!).catch((reason: unknown) => setError(String(reason)))}>{_("View on VirusTotal")}</button>}</div></div>
+    <div className="group-row"><div className="row-copy"><div className="row"><h2 id="virustotal-results-title" className="row-title">{_("VirusTotal Results")}</h2><span className={`status-badge ${badge}`}>{virusTotalStatusLabel(result.status)}</span></div><dl className="summary-list"><div><dt>{_("File")}</dt><dd><code className="path-value">{result.file_path}</code></dd></div>{result.sha256 && <div><dt>SHA256</dt><dd><code className="path-value">{result.sha256}</code></dd></div>}<div><dt>{_("Detections")}</dt><dd>{result.detections ?? 0}/{result.total_engines ?? 0}</dd></div>{result.scan_date && <div><dt>{_("Last scanned")}</dt><dd>{result.scan_date}</dd></div>}</dl></div><div className="actions"><button className="button" onClick={() => void copyOrExport()}><Icon name="copy" />{byteSize(exportData) > LARGE_COPY_BYTES ? _("Export JSON") : _("Copy JSON")}</button><button className="button" onClick={() => void copyText(result.file_path).catch((reason: unknown) => setError(errorMessage(reason)))}><Icon name="copy" />{_("Copy Path")}</button>{result.sha256 && <button className="button" onClick={() => void copyText(result.sha256!).catch((reason: unknown) => setError(errorMessage(reason)))}><Icon name="copy" />{_("Copy Hash")}</button>}{result.permalink && <button className="button primary" onClick={() => void openExternal(result.permalink!).catch((reason: unknown) => setError(errorMessage(reason)))}>{_("View on VirusTotal")}</button>}</div></div>
     {error && <p className="notice error" role="alert">{error}</p>}
     {result.error_message && <p className={result.status === "pending" ? "notice" : "notice error"}>{result.error_message}</p>}
     {details.length > 0 && <section className="grouped-list" aria-labelledby="detection-details-title"><h3 id="detection-details-title" className="section-heading">{_("Detection Details")}</h3>{details.length > PAGE_SIZE && <p className="notice warning">{_("Large result set: displaying detections in batches.")}</p>}{details.slice(0, shown).map((detail, index) => <div className="group-row" key={`${detail.engine_name}-${index}`}><strong>{detail.engine_name}</strong><span className="row-description">{detail.result || _("No result")}</span><span className={`status-badge ${detail.category === "malicious" ? "error" : detail.category === "suspicious" ? "warning" : ""}`}>{virusTotalCategoryLabel(detail.category)}</span></div>)}{shown < details.length && <button className="button" onClick={() => setShown((current) => current + PAGE_SIZE)}>{_("Show {count} more", { count: Math.min(PAGE_SIZE, details.length - shown) })}</button>}</section>}
@@ -251,7 +245,7 @@ function FullscreenOutput({ title, chunks, onCopyOrExport, onClose }: { title: s
   const [error, setError] = useState<string | null>(null);
   const copyOrExport = () => {
     setError(null);
-    void onCopyOrExport().catch((reason: unknown) => setError(String(reason)));
+    void onCopyOrExport().catch((reason: unknown) => setError(errorMessage(reason)));
   };
   return <Modal title={title} onClose={onClose} className="fullscreen-log"><div className="dialog-actions"><button className="button" onClick={copyOrExport}><Icon name="copy" />{_("Copy or Export")}</button></div>{error && <p className="error" role="alert">{error}</p>}<ScanLogViewport chunks={chunks} label={title} /></Modal>;
 }

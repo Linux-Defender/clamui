@@ -1,13 +1,47 @@
 import { type ReactNode } from "react";
 
-import { notify, openExternal } from "./api";
+import { notify, openExternal, errorMessage } from "./api";
 import { helperTrustFailure, type HelperStatus } from "./helperTrustError";
 import { Icon } from "./Icon";
 import { _ } from "./i18n";
 import { Modal } from "./Modal";
 
-const HELPER_PATH = "/usr/bin/clamui-apply-preferences";
-const REPAIR_GUIDE_URL = "https://clamui.com/docs/troubleshooting/#privileged-helper-is-not-trusted";
+const DEFAULT_HELPER_PATH = "/usr/bin/clamui-apply-preferences";
+/** The helper section of the installation guide: each package's way to get the helper. */
+export const HELPER_INSTALL_GUIDE_URL = "https://clamui.com/docs/installation/#privileged-helper";
+/** The troubleshooting steps for a helper that is missing or not trusted. */
+export const HELPER_REPAIR_GUIDE_URL = "https://clamui.com/docs/troubleshooting/#privileged-helper-is-not-trusted";
+
+function openHelperDocs(url: string): void {
+  void openExternal(url).catch((error: unknown) => {
+    notify(_("Could not open documentation: {error}", { error: errorMessage(error) }), "error");
+  });
+}
+
+/** Opens the repair steps for a helper that is missing or not trusted. */
+export function openHelperRepairGuide(): void {
+  openHelperDocs(HELPER_REPAIR_GUIDE_URL);
+}
+
+/** Opens how each package gets the helper. */
+export function openHelperInstallGuide(): void {
+  openHelperDocs(HELPER_INSTALL_GUIDE_URL);
+}
+
+/**
+ * The sentence the startup dialog shows for the helper's status. Known native
+ * trust failures are internal texts, so they get a plain sentence instead.
+ */
+export function helperStatusSentence(detail: string | null | undefined): string {
+  const failure = detail ? helperTrustFailure(detail) : null;
+  if (failure === "missing") {
+    return _("ClamUI needs its system helper to save protected ClamAV settings, but the helper is not installed.");
+  }
+  if (failure === "untrusted") {
+    return _("ClamUI needs its system helper to save protected ClamAV settings, but the installed helper is not securely set up.");
+  }
+  return detail ?? _("ClamUI needs its matching privileged helper to save system configuration.");
+}
 
 type HelperTrustErrorDialogProps = {
   rawError: string;
@@ -49,12 +83,6 @@ export function HelperTrustErrorDialog({
     installLabel = _("Try Again");
   }
 
-  const openRepairGuide = (): void => {
-    void openExternal(REPAIR_GUIDE_URL).catch((error: unknown) => {
-      notify(_("Could not open documentation: {error}", { error: String(error) }), "error");
-    });
-  };
-
   return <Modal title={_("Protected settings are blocked")} busy={installing} onClose={onClose} className="helper-trust-error-dialog">
     <section className="helper-trust-error-content">
       <div className="helper-trust-error-intro">
@@ -77,7 +105,7 @@ export function HelperTrustErrorDialog({
       </> : null}
       <div className="helper-trust-error-location">
         <strong>{_("Helper location")}</strong>
-        <code>{HELPER_PATH}</code>
+        <code>{status?.helperPath ?? DEFAULT_HELPER_PATH}</code>
       </div>
       {untrusted && <p className="helper-trust-error-requirement">{_("The helper must be an executable file owned by root, not a symbolic link, and other users must not be able to change it.")}</p>}
       <h3>{_("How to fix it")}</h3>
@@ -96,7 +124,7 @@ export function HelperTrustErrorDialog({
     {installing ? <p className="notice" role="status">{_("Installing privileged helper…")}</p> : null}
     {installError ? <p className="error" role="alert">{installError}</p> : null}
     <div className="dialog-actions helper-trust-error-actions">
-      <button className="button" type="button" disabled={installing} onClick={openRepairGuide}><Icon name="external-link" />{_("Open repair instructions")}</button>
+      <button className="button" type="button" disabled={installing} onClick={openHelperRepairGuide}><Icon name="external-link" />{_("Open repair instructions")}</button>
       {onSeeConfiguration ? <button className="button" type="button" disabled={installing} onClick={onSeeConfiguration}>{_(
         // Translators: This button opens the failed native configuration snapshot.
         "See Configuration",

@@ -720,22 +720,33 @@ fn open_root_directory(root: &Path, create: bool) -> io::Result<fs::File> {
             "integration root must be absolute",
         ));
     }
-    let mut directory = open_path(
-        Path::new("/"),
-        libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW,
-        0,
-    )?;
-    for component in root.components() {
-        let Component::Normal(component) = component else {
-            continue;
-        };
+    // The root is the user's own data directory, so symlinks in its existing
+    // path are followed: Fedora Atomic links /home to var/home (#566), and
+    // dotfile managers link ~/.local. Only directories created here and the
+    // managed directories below the root are walked with O_NOFOLLOW.
+    let mut existing = root;
+    let mut missing = Vec::new();
+    let mut directory = loop {
+        match open_path(existing, libc::O_RDONLY | libc::O_DIRECTORY, 0) {
+            Ok(directory) => break directory,
+            Err(error) if create && error.kind() == io::ErrorKind::NotFound => {
+                let (Some(name), Some(parent)) = (existing.file_name(), existing.parent()) else {
+                    return Err(error);
+                };
+                missing.push(name);
+                existing = parent;
+            }
+            Err(error) => return Err(error),
+        }
+    };
+    for component in missing.into_iter().rev() {
         let component = CString::new(component.as_bytes()).map_err(|_| {
             io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "integration root contains a NUL byte",
             )
         })?;
-        directory = open_or_create_directory(directory.as_raw_fd(), &component, create)?;
+        directory = open_or_create_directory(directory.as_raw_fd(), &component, true)?;
     }
     Ok(directory)
 }
@@ -1195,21 +1206,24 @@ impl MonitorShared {
                     "notifications_enabled": notifications_enabled,
                 }),
             );
-            let result = crate::scanner::dispatch(
-                &shared.ctx,
-                "scan",
-                json!({
-                    "id": id,
-                    "paths": [entry.info.mount_point],
-                    "recursive": true,
-                    "scheduled": false,
-                }),
-            );
-            let quarantined_count = if entry.cancelled.load(Ordering::Acquire) {
-                0
-            } else {
-                shared.auto_quarantine(result.as_ref().ok())
-            };
+            let (result, quarantined_count) = always_complete(|| {
+                let result = crate::scanner::dispatch(
+                    &shared.ctx,
+                    "scan",
+                    json!({
+                        "id": id,
+                        "paths": [entry.info.mount_point],
+                        "recursive": true,
+                        "scheduled": false,
+                    }),
+                );
+                let quarantined_count = if entry.cancelled.load(Ordering::Acquire) {
+                    0
+                } else {
+                    shared.auto_quarantine(result.as_ref().ok())
+                };
+                (result, quarantined_count)
+            });
             let payload = match result {
                 Ok(result) => json!({
                     "id": id,
@@ -1309,6 +1323,13 @@ impl MonitorShared {
     }
 }
 
+/// Turns a panic into an error, so a device scan always sends its completion
+/// event and frees its mount point. The desktop app waits for that event.
+fn always_complete(scan: impl FnOnce() -> (AppResult<Value>, u64)) -> (AppResult<Value>, u64) {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(scan))
+        .unwrap_or_else(|_| (Err("The device scan stopped unexpectedly".into()), 0))
+}
+
 fn threat_details(result: &Value) -> Vec<Value> {
     let results = result
         .get("per_target_results")
@@ -1323,6 +1344,8 @@ fn threat_details(result: &Value) -> Vec<Value> {
                 .into_iter()
                 .flatten()
         })
+        // YARA-X rule matches are never quarantined automatically.
+        .filter(|threat| !crate::scanner::is_rule_match(threat))
         .filter_map(|threat| {
             let path = threat.get("file_path").and_then(Value::as_str)?;
             let threat_name = threat.get("threat_name").and_then(Value::as_str)?;
@@ -1438,6 +1461,14 @@ pub fn start_monitor(ctx: Context) -> AppResult<MonitorHandle> {
 mod monitor_lifecycle_tests {
     use super::*;
     use std::sync::mpsc;
+
+    #[test]
+    fn a_panicking_device_scan_still_completes_with_an_error() {
+        let (result, quarantined) = always_complete(|| panic!("scanner bug"));
+        assert!(result.is_err());
+        assert_eq!(quarantined, 0);
+        assert_eq!(always_complete(|| (Ok(json!({})), 2)), (Ok(json!({})), 2));
+    }
 
     #[test]
     fn policy_explains_each_rejection() {

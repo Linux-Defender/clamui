@@ -4,11 +4,17 @@
 
 import type { InvokeArgs } from "@tauri-apps/api/core";
 
+import { rawSnapshot } from "../tests/fixtures/networkSnapshot";
+
 type Payload = InvokeArgs | undefined;
 
 declare global {
   interface Window {
     __a11yUnmocked?: string[];
+    /** Every native request in order, for the UI flow checks (flows.mjs). */
+    __ipcCalls?: Array<{ action: string; args: Record<string, unknown> }>;
+    /** Per-operation answers a flow check installs before the app starts; they win over the defaults below; an override that returns undefined falls back to them. `app_close` answers the close command and `choose_paths` the file picker. */
+    __mockOverrides?: Record<string, (args: Record<string, unknown>) => unknown>;
   }
 }
 
@@ -30,14 +36,24 @@ const startupState = {
 };
 
 // ?scenario=onboarding starts the app as if the privileged helper were not set up yet.
-const onboarding = new URLSearchParams(window.location.search).get("scenario") === "onboarding";
+// ?scenario=helper-unavailable does the same on a host where ClamUI cannot install it.
+const scenario = new URLSearchParams(window.location.search).get("scenario");
+const onboarding = scenario === "onboarding" || scenario === "helper-unavailable";
 
-const helperStatus = {
-  version: "0.6.1",
-  installed: !onboarding,
-  installable: true,
-  needs_onboarding: onboarding,
-};
+const helperStatus = scenario === "helper-unavailable"
+  ? {
+    version: "0.6.1",
+    detail: "Automatic privileged-helper installation is currently supported only on Debian and Fedora hosts.",
+    installed: false,
+    installable: false,
+    needs_onboarding: true,
+  }
+  : {
+    version: "0.6.1",
+    installed: !onboarding,
+    installable: true,
+    needs_onboarding: onboarding,
+  };
 
 const NOW = Date.now();
 const iso = (hoursAgo: number): string => new Date(NOW - hoursAgo * 3_600_000).toISOString();
@@ -101,20 +117,15 @@ const auditCheck = (id: string, name: string, status: string, detail: string) =>
   listening_ports: null,
 });
 
-const networkSocket = {
-  protocol: "tcp",
-  state: "ESTAB",
-  kind: "connection",
-  local: { address: "192.168.1.20", port: 51234, virustotal_url: null },
-  remote: { address: "93.184.216.34", port: 443, virustotal_url: "https://www.virustotal.com/gui/ip-address/93.184.216.34" },
-  processes: [{ name: "firefox", pid: 4242 }],
-};
 
 const operations: Record<string, (args: Record<string, unknown>) => unknown> = {
   "i18n.catalog": () => catalog,
   "app.credits": () => ({ contributors: ["Example Contributor https://github.com/example"], translator_credits: null }),
   "settings.get": () => ({}),
   "settings.update": (args) => args,
+  "appearance.themes": () => ({ dir: "/home/user/.config/clamui/themes", themes: [{ id: "nord", name: "nord" }], disabled: false }),
+  "appearance.theme": () => ({ css: null, error: "missing" }),
+  "appearance.custom_css": () => ({ path: "/home/user/.config/clamui/custom.css", dir: "/home/user/.config/clamui", css: "", error: null, disabled: false }),
   "privileged.status": () => helperStatus,
   "platform.system_info": () => ({
     installation_type: "Native",
@@ -127,6 +138,8 @@ const operations: Record<string, (args: Record<string, unknown>) => unknown> = {
     rust_runtime: "1.90",
     tauri_runtime: "2",
   }),
+  "autostart.status": () => ({ enabled: false, method: "desktop-entry", busy: false }),
+  "autostart.set": (args) => ({ enabled: args.enabled === true, method: "desktop-entry", busy: false }),
   "platform.integrations_status": () => ({
     integrations: [
       { file_manager: "nautilus", display_name: "Files", description: "Adds a scan entry to the context menu.", status: "not_installed", is_available: true, missing_files: [] },
@@ -184,6 +197,8 @@ const operations: Record<string, (args: Record<string, unknown>) => unknown> = {
     cursor: null,
     nextCursor: null,
   }),
+  "quarantine.count_old": () => ({ count: 1, ids: [1], unplaced: 0 }),
+  "quarantine.cleanup": () => ({ removed: 1, failed: [] }),
   "audit.last": () => null,
   "audit.run": () => ({
     timestamp: Math.floor(NOW / 1000),
@@ -192,15 +207,9 @@ const operations: Record<string, (args: Record<string, unknown>) => unknown> = {
       { category: "firewall", title: "Firewall", icon_name: "network", overall_status: "warning", checks: [auditCheck("ufw", "UFW", "warning", "The firewall is inactive.")] },
     ],
   }),
-  "network.snapshot": () => ({
-    status: "available",
-    captured_at: iso(0),
-    sockets: [networkSocket, { ...networkSocket, state: "LISTEN", kind: "listener", remote: null, local: { address: "127.0.0.1", port: 631, virustotal_url: null }, processes: [{ name: "cupsd", pid: 701 }] }],
-    unparsed_lines: 0,
-    limited: false,
-    message: null,
-  }),
+  "network.snapshot": () => rawSnapshot(),
   "virustotal.key_status": () => ({ present: false, backend: "none", status: "not_configured" }),
+  "virustotal.can_scan": (args) => ({ file: /\/[^/]+\.[^/]+$/.test(String(args.path)) }),
   "config.detect": (args) => ({ kind: args.kind, path: `/etc/clamav/${args.kind}.conf`, exists: true, readable: true }),
   "config.load": (args) => ({ kind: args.kind, path: `/etc/clamav/${args.kind}.conf`, readable: true, values: {} }),
   "config.needs_elevation": () => ({ needs_elevation: false }),
@@ -214,7 +223,7 @@ function operation(payload: Payload): { action: string; args: Record<string, unk
   return { action, args };
 }
 
-export function mockInvoke(command: string, payload?: Payload): unknown {
+export async function mockInvoke(command: string, payload?: Payload): Promise<unknown> {
   switch (command) {
     case "startup_state":
       return startupState;
@@ -223,13 +232,35 @@ export function mockInvoke(command: string, payload?: Payload): unknown {
       return null;
     case "request": {
       const { action, args } = operation(payload);
+      (window.__ipcCalls ??= []).push({ action, args });
+      const override = window.__mockOverrides?.[action];
+      if (override) {
+        const answer = await override(args);
+        if (answer !== undefined) return answer;
+      }
       const handler = operations[action];
       if (handler) return handler(args);
       (window.__a11yUnmocked ??= []).push(action);
       return {};
     }
-    case "choose_paths":
-      return { paths: ["/home/user/Downloads"] };
+    case "app_close": {
+      // Recorded like a request, so a flow can check when the window closed.
+      const args = payload && !Array.isArray(payload) && !(payload instanceof ArrayBuffer) && !(payload instanceof Uint8Array) ? payload : {};
+      (window.__ipcCalls ??= []).push({ action: "app_close", args });
+      const answer = await window.__mockOverrides?.app_close?.(args);
+      return answer ?? { action: "quit" };
+    }
+    case "open_external": {
+      // Recorded like a request, so a flow can check which page was opened.
+      const args = payload && !Array.isArray(payload) && !(payload instanceof ArrayBuffer) && !(payload instanceof Uint8Array) ? payload : {};
+      (window.__ipcCalls ??= []).push({ action: "open_external", args });
+      return null;
+    }
+    case "choose_paths": {
+      const options = payload && !Array.isArray(payload) && !(payload instanceof ArrayBuffer) && !(payload instanceof Uint8Array) ? payload : {};
+      const answer = await window.__mockOverrides?.choose_paths?.(options);
+      return answer ?? { paths: ["/home/user/Downloads"] };
+    }
     case "plugin:window|is_maximized":
     case "plugin:window|is_fullscreen":
       return false;
