@@ -166,7 +166,7 @@ export function navigate(page: string, args: Record<string, unknown> = {}): void
 }
 
 export async function openPaths(
-  options: { directory?: boolean; multiple?: boolean } = {},
+  options: { directory?: boolean; multiple?: boolean; clamavConfig?: boolean } = {},
 ): Promise<string[]> {
   const result = await invoke<PathsResult>("choose_paths", { options });
   return Array.isArray(result.paths) ? result.paths.filter((path): path is string => typeof path === "string") : [];
@@ -230,7 +230,7 @@ export async function openExternal(url: string): Promise<void> {
   await invoke<void>("open_external", { url: parsed.toString() });
 }
 
-/** Open a user-selected existing local file or folder in its native handler. */
+/** Open one of ClamUI's own folders or files (themes, custom.css, debug logs) in its native handler. */
 export async function openPath(path: string): Promise<void> {
   assertText(path, "path");
   if (!path.trim()) {

@@ -4,7 +4,7 @@
 #
 msgid ""
 msgstr ""
-"Project-Id-Version: ClamUI 0.6.2\n"
+"Project-Id-Version: ClamUI 0.7.0\n"
 "Report-Msgid-Bugs-To: https://github.com/linx-systems/clamui/issues\n"
 "POT-Creation-Date: 2026-12-06 14:37+0100\n"
 "PO-Revision-Date: 2026-10-20 10:21+0200\n"
@@ -7155,3 +7155,7 @@ msgstr "VirusTotal scans files, not folders. Choose one file to use it."
 #: desktop/src/scannerSummary.ts:22
 msgid "Using clamscan because the daemon is unavailable"
 msgstr "Using clamscan because the daemon is unavailable"
+
+#: desktop/src/App.tsx:1152
+msgid "More"
+msgstr "More"
